@@ -1,7 +1,7 @@
 <!-- AideRun - Antigravity IDE 便携版全能启动器项目说明文档 -->
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/ZhangSir9901/AideRun/main/assets/icon_256.png" width="100" alt="AideRun Logo" onerror="this.src='https://raw.githubusercontent.com/ZhangSir9901/AideRun/main/assets/logo.svg'">
+<img src="./assets/icon_256.png" width="100" alt="AideRun Logo" />
 
 <h1>AideRun · Antigravity IDE 便携启动器</h1>
 
@@ -10,13 +10,13 @@
 集 Antigravity IDE 自动下载、便携部署、日常清理、全组件管理于一体的工具。致力于摆脱系统盘路径污染与复杂环境配置，原生提供启动前智能代理检测、官方原版零注册表一键部署、跨盘符即插即用自愈、自身无感影子热升级、多开分身隔离以及水晶玻璃拟态控制台体验。
 
 <p align="center">
-  <img src="https://img.shields.io/github/stars/ZhangSir9901/AideRun?style=flat-square&color=3498db&logo=github" alt="stars">
-  <img src="https://img.shields.io/badge/version-v1.3.13-1abc9c?style=flat-square" alt="version">
-  <img src="https://img.shields.io/github/issues/ZhangSir9901/AideRun?style=flat-square&color=f1c40f" alt="issues">
-  <img src="https://img.shields.io/badge/arch-x86__64-lightgrey?style=flat-square" alt="arch">
-  <img src="https://img.shields.io/badge/OS-Win10_11-success?style=flat-square" alt="os">
-  <img src="https://img.shields.io/badge/Built_with-Rust-orange?style=flat-square&logo=rust&logoColor=white" alt="Rust">
-  <a href="https://t.me/YuC2027" target="_blank"><img src="https://img.shields.io/badge/Telegram-@YuC2027-2CA5E0?style=flat-square&logo=telegram&logoColor=white" alt="Telegram"></a>
+  <a href="https://github.com/ZhangSir9901/AideRun/stargazers"><img src="https://img.shields.io/github/stars/ZhangSir9901/AideRun?style=flat-square&amp;color=3498db" alt="GitHub Stars" /></a>
+  <a href="https://github.com/ZhangSir9901/AideRun/releases/latest"><img src="./assets/badges/version.svg" alt="version v1.3.13" /></a>
+  <a href="https://github.com/ZhangSir9901/AideRun/issues"><img src="https://img.shields.io/github/issues/ZhangSir9901/AideRun?style=flat-square&amp;color=f1c40f" alt="GitHub Issues" /></a>
+  <img src="./assets/badges/arch.svg" alt="arch x86_64" />
+  <img src="./assets/badges/os.svg" alt="OS Win10 / 11" />
+  <img src="./assets/badges/rust.svg" alt="Built with Rust" />
+  <a href="https://t.me/YuC2027" target="_blank"><img src="./assets/badges/telegram.svg" alt="Telegram @YuC2027" /></a>
 </p>
 
 <h3>
@@ -32,7 +32,7 @@
 
 </div>
 
-> 💡 **最新版直链下载**：[Release/AideRun.exe](https://raw.githubusercontent.com/ZhangSir9901/AideRun/main/Release/AideRun.exe)（单文件静态编译成品，放入目标目录双击即可自动部署全套便携开发环境）
+> 💡 **最新版下载**：前往 [GitHub Releases v1.3.13](https://github.com/ZhangSir9901/AideRun/releases/latest) 或直接下载 [Release/AideRun.exe](https://raw.githubusercontent.com/ZhangSir9901/AideRun/main/Release/AideRun.exe)（单文件静态编译成品，放入目标目录双击即可自动部署全套便携开发环境）
 
 ---
 
@@ -113,6 +113,8 @@
   若目录中仅存在 `AideRun.exe`，首次双击将自动引导直连官网拉取最新 Windows x64 安装包，调用内置便携 `innounp-2` 完成**零注册表原地静默解包**，全过程不污染系统注册表与开始菜单，若取消则零残留退出。
 * **数据全闭环收口，告别 C 盘膨胀**：
   启动时自动深度接管并劫持 `USERPROFILE`、`HOME`、`HOMEDRIVE`、`HOMEPATH`、`APPDATA`、`LOCALAPPDATA`、`CARGO_HOME`、`RUSTUP_HOME`、`NPM_CONFIG_PREFIX` 等全路径环境变量，将所有用户数据、扩展插件、IDE 缓存与工具链彻底锁定在同级 `data/` 目录中。
+* **全自动遥测强闭保护 & `projects/` 新建强制归口**：
+  绿化与每次启动前主动巡检三重遥测配置（`data/argv.json`、`settings.json` 与 `.gemini/config/config.json`），物理锁死 `Enable Telemetry` 与崩溃收集（即使 IDE 内被手动打开也会自动覆写关闭）；同时自动确保当前目录 `projects/` 存在，锁定 `files.dialog.defaultPath` 与 `git.defaultCloneDirectory` 至 `projects/`。
 * **更换电脑 / 盘符变动零感知自愈**：
   将整个文件夹拷贝到移动硬盘或 U 盘，插到其他电脑上即使盘符从 `D:` 变成 `F:`，启动器内置的重定位自愈引擎（`relocate.rs`）会自动秒级重定向扩展清单（`extensions.json`）、最近工作区（`storage.json` / `state.vscdb`）及 `.gitconfig`，带快照备份，专属开发环境随身带走不闪退。
 
@@ -152,10 +154,10 @@
 ### 🚀 5. 工业级美学 UI、多开分身与自身影子热替换
 * **水晶磨砂高透拟态控制台 (1120 × 700)**：
   基于 Rust + tao + wry 原生渲染无边框高透界面，搭载 50ms 驱动 HSL 360° 呼吸流光引擎，统一控制面板与启动前置引导窗口的工业美学风格。
-* **工作区多开与独立数据分身**：
-  一键系统托盘常驻，支持按项目文件夹独立多开，或通过 `--instance <名称>` 秒建完全隔离的数据分身，内置便携 CMD / PowerShell 终端直启。
-* **AideRun 本体影子热替换自升级**：
-  主面板启动自动静默比对 GitHub 远端版本，支持状态栏呼吸光效一键升级；通过 PE 校验、`.new`/`.old` 原子重命名与 `--wait-pid` 进程接力，实现零崩溃无感热替换升级。
+* **双项目列表切换胶囊、新建归口与独立分身**：
+  一键系统托盘常驻；Tab 1 搭载「🕒 最近打开 / 📁 projects 目录」双分区切换胶囊（默认展示最近打开列表，自动 UTF-8 解码中文路径并同步会话记录），支持「➕ 新建项目」强制创建于 `projects/` 下或通过 `--instance <名称>` 秒建完全隔离的数据分身，内置便携 CMD / PowerShell 终端直启。
+* **IDE 零备份残留原子升级 & 启动器 60s 心跳自升级**：
+  官方 IDE 内核升级时在 `data/cache/temp/` 执行瞬时事务防损替换，升级成功后零备份残留（自动清理老版本 `_upgrade_backup`）；启动器本体每 60 秒后台静默心跳比对 GitHub 新版，无需手动检查即可通过 PE 校验与 `--wait-pid` 进程接力实现无感热替换自升级。
 
 ---
 

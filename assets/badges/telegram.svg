@@ -1,0 +1,13 @@
+<!-- AideRun - README Telegram 技术交流群静态 SVG 徽标 (@YuC2027) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="148" height="20" role="img" aria-label="Telegram: @YuC2027">
+  <title>Telegram: @YuC2027</title>
+  <g shape-rendering="crispEdges">
+    <rect width="78" height="20" fill="#555"/>
+    <rect x="78" width="70" height="20" fill="#2CA5E0"/>
+  </g>
+  <path d="M16.2 5.4L5.6 9.5c-.7.3-.7.7-.1.9l2.7.8 6.3-4c.3-.2.6-.1.3.1l-5.1 4.6-.2 2.8c.3 0 .4-.1.6-.3l1.4-1.3 2.8 2.1c.5.3.9.1 1-.5l1.8-8.6c.2-.8-.3-1.1-.9-.7z" fill="#fff"/>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
+    <text x="465" y="140" transform="scale(.1)" fill="#fff" textLength="540">Telegram</text>
+    <text x="1125" y="140" transform="scale(.1)" fill="#fff" textLength="600">@YuC2027</text>
+  </g>
+</svg>
