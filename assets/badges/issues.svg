@@ -1,0 +1,12 @@
+<!-- AideRun - README Issues 交流反馈静态 SVG 徽标 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="20" role="img" aria-label="Issues: Welcome">
+  <title>Issues: Welcome</title>
+  <g shape-rendering="crispEdges">
+    <rect width="46" height="20" fill="#555"/>
+    <rect x="46" width="62" height="20" fill="#dfb317"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
+    <text x="235" y="140" transform="scale(.1)" fill="#fff" textLength="360">Issues</text>
+    <text x="765" y="140" transform="scale(.1)" fill="#333" textLength="520">Welcome</text>
+  </g>
+</svg>

@@ -10,9 +10,9 @@
 集 Antigravity IDE 自动下载、便携部署、日常清理、全组件管理于一体的工具。致力于摆脱系统盘路径污染与复杂环境配置，原生提供启动前智能代理检测、官方原版零注册表一键部署、跨盘符即插即用自愈、自身无感影子热升级、多开分身隔离以及水晶玻璃拟态控制台体验。
 
 <p align="center">
-  <a href="https://github.com/ZhangSir9901/AideRun/stargazers"><img src="https://img.shields.io/github/stars/ZhangSir9901/AideRun?style=flat-square&amp;color=3498db" alt="GitHub Stars" /></a>
+  <a href="https://github.com/ZhangSir9901/AideRun/stargazers"><img src="./assets/badges/github.svg" alt="GitHub Open Source" /></a>
   <a href="https://github.com/ZhangSir9901/AideRun/releases/latest"><img src="./assets/badges/version.svg" alt="version v1.3.13" /></a>
-  <a href="https://github.com/ZhangSir9901/AideRun/issues"><img src="https://img.shields.io/github/issues/ZhangSir9901/AideRun?style=flat-square&amp;color=f1c40f" alt="GitHub Issues" /></a>
+  <a href="https://github.com/ZhangSir9901/AideRun/issues"><img src="./assets/badges/issues.svg" alt="Issues Welcome" /></a>
   <img src="./assets/badges/arch.svg" alt="arch x86_64" />
   <img src="./assets/badges/os.svg" alt="OS Win10 / 11" />
   <img src="./assets/badges/rust.svg" alt="Built with Rust" />
