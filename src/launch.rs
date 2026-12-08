@@ -135,8 +135,9 @@ fn spawn_ide_profile(
         let _ = auto_heal_scoop_if_needed(paths, false);
     }
 
-    // 3. 强制关闭遥测开关，确保启动前所有遥测彻底静默
+    // 3. 强制关闭遥测开关并确保 projects 目录与新建路径锁定，确保启动前彻底静默且归口
     let _ = crate::bootstrap::enforce_disable_telemetry(paths);
+    let _ = crate::bootstrap::ensure_projects_dir_and_defaults(paths);
 
     // 4. 只读系统代理探测并安全同步至 config.json
     let proxy = resolve_and_sync_proxy(&paths.proxy_config, &cfg.proxy);
@@ -191,8 +192,11 @@ fn spawn_ide_profile(
     Ok(())
 }
 
-/// 扫描 `projects/` 目录下的直属项目子文件夹（按名称排序）
+/// 扫描 `projects/` 目录下的直属项目子文件夹（按名称排序；若目录不存在且环境已部署则自动新建）
 pub fn list_project_folders(paths: &PortablePaths) -> Vec<(String, String)> {
+    if !paths.projects_dir.is_dir() && (paths.data_dir.is_dir() || paths.ide_exe.is_file()) {
+        let _ = std::fs::create_dir_all(&paths.projects_dir);
+    }
     let mut list = Vec::new();
     let Ok(rd) = std::fs::read_dir(&paths.projects_dir) else {
         return list;
@@ -212,6 +216,217 @@ pub fn list_project_folders(paths: &PortablePaths) -> Vec<(String, String)> {
     }
     list.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
     list
+}
+
+/// 强制在 `projects/` 目录下新建安全隔离的项目文件夹，同步锁定 IDE 默认新建/克隆路径
+pub fn create_project_in_projects_dir(paths: &PortablePaths, raw_name: &str) -> Result<PathBuf> {
+    let trimmed = raw_name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.ends_with('.')
+        || trimmed.chars().count() > 80
+        || trimmed.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
+    {
+        anyhow::bail!("项目名称不合法（不能为空，不得包含 \\ / : * ? \" < > | 等特殊字符）");
+    }
+
+    std::fs::create_dir_all(&paths.projects_dir)?;
+    let target = paths.projects_dir.join(trimmed);
+    if target.is_file() {
+        anyhow::bail!("同名文件已存在，无法创建项目目录: {}", target.display());
+    }
+    if !target.is_dir() {
+        std::fs::create_dir_all(&target)?;
+    }
+
+    let _ = crate::bootstrap::ensure_projects_dir_and_defaults(paths);
+    Ok(target)
+}
+
+/// 从 `storage.json` 与只读打开的 `state.vscdb` 中采集 IDE 最近打开的项目列表（按最近顺序倒序、UTF-8 还原、去重过滤）
+pub fn list_recent_projects(paths: &PortablePaths, max_items: usize) -> Vec<(String, String)> {
+    let mut result = Vec::<(String, String)>::new();
+    let mut seen = std::collections::HashSet::<String>::new();
+
+    let norm_key = |p: &Path| -> String {
+        dunce::simplified(p)
+            .display()
+            .to_string()
+            .trim_end_matches(['\\', '/'])
+            .to_ascii_lowercase()
+    };
+
+    let root_key = norm_key(&paths.root);
+    let projects_root_key = norm_key(&paths.projects_dir);
+
+    let mut try_push = |path: PathBuf, allow_workspace_file: bool| {
+        if result.len() >= max_items {
+            return;
+        }
+        let valid = if allow_workspace_file {
+            path.is_dir() || path.is_file()
+        } else {
+            path.is_dir()
+        };
+        if !valid {
+            return;
+        }
+        let clean = dunce::simplified(&path).to_path_buf();
+        let key = norm_key(&clean);
+        if key.is_empty() || key == root_key || key == projects_root_key {
+            return;
+        }
+        if !seen.insert(key) {
+            return;
+        }
+        let display_name = clean
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| clean.display().to_string());
+        result.push((display_name, clean.display().to_string()));
+    };
+
+    // 1. 先检查 storage.json 里最后激活窗口（通常是最新的会话）
+    let storage_json = paths
+        .user_data_dir
+        .join("User")
+        .join("globalStorage")
+        .join("storage.json");
+    if storage_json.is_file() {
+        if let Ok(raw) = std::fs::read_to_string(&storage_json) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(uri) = val
+                    .pointer("/windowsState/lastActiveWindow/folder")
+                    .and_then(|v| v.as_str())
+                {
+                    if let Some(p) = file_uri_to_windows_path(uri) {
+                        try_push(p, false);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. 只读模式查询 state.vscdb 中的 history.recentlyOpenedPathsList
+    if paths.state_vscdb.is_file() {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        if let Ok(conn) = rusqlite::Connection::open_with_flags(&paths.state_vscdb, flags) {
+            let _ = conn.busy_timeout(std::time::Duration::from_millis(300));
+            let raw_opt: Option<String> = conn
+                .query_row(
+                    "SELECT value FROM ItemTable WHERE key = 'history.recentlyOpenedPathsList'",
+                    [],
+                    |row| {
+                        let val_ref = row.get_ref(0)?;
+                        match val_ref {
+                            rusqlite::types::ValueRef::Text(bytes)
+                            | rusqlite::types::ValueRef::Blob(bytes) => {
+                                Ok(String::from_utf8_lossy(bytes).into_owned())
+                            }
+                            _ => Ok(String::new()),
+                        }
+                    },
+                )
+                .ok()
+                .filter(|s| !s.is_empty());
+
+            if let Some(raw_json) = raw_opt {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_json) {
+                    if let Some(entries) = val.get("entries").and_then(|e| e.as_array()) {
+                        for entry in entries {
+                            if let Some(uri) = entry.get("folderUri").and_then(|v| v.as_str()) {
+                                if let Some(p) = file_uri_to_windows_path(uri) {
+                                    try_push(p, false);
+                                }
+                            } else if let Some(uri) = entry
+                                .pointer("/workspace/configPath")
+                                .and_then(|v| v.as_str())
+                            {
+                                if let Some(p) = file_uri_to_windows_path(uri) {
+                                    try_push(p, true);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    result
+}
+
+/// 判断指定路径是否位于便携 `projects/` 目录之内
+pub fn is_path_inside_projects_dir(paths: &PortablePaths, target: &str) -> bool {
+    let proj_norm = dunce::simplified(&paths.projects_dir)
+        .display()
+        .to_string()
+        .trim_end_matches(['\\', '/'])
+        .to_ascii_lowercase();
+    let target_norm = target.trim().trim_end_matches(['\\', '/']).to_ascii_lowercase();
+    if proj_norm.is_empty() || target_norm.is_empty() {
+        return false;
+    }
+    let prefix = format!("{proj_norm}\\");
+    target_norm.starts_with(&prefix) || target_norm.starts_with(&format!("{proj_norm}/"))
+}
+
+/// 将 VS Code / Antigravity IDE 的 `file:///...` URI 百分号解码为标准 Windows 路径（完整保留 UTF-8 中文与空格）
+pub fn file_uri_to_windows_path(uri: &str) -> Option<PathBuf> {
+    let raw = uri.trim();
+    let rest = raw
+        .strip_prefix("file:///")
+        .or_else(|| raw.strip_prefix("FILE:///"))?;
+    let decoded = percent_decode_utf8(rest);
+    let mut win_str = decoded.replace('/', "\\");
+    // 将小写盘符前缀 `d:\...` 规范为 `D:\...`
+    let bytes = win_str.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let upper = (bytes[0] as char).to_ascii_uppercase();
+        win_str.replace_range(0..1, &upper.to_string());
+    }
+    // 去掉多余尾部反斜杠（盘符根 `D:\` 除外）
+    while win_str.len() > 3 && win_str.ends_with('\\') {
+        win_str.pop();
+    }
+    if win_str.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(win_str))
+    }
+}
+
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 /// 列出 `data/instances/` 下已创建的独立多开实例名
@@ -272,6 +487,7 @@ fn prepare_shell_command(
     use_powershell: bool,
 ) -> Result<Command> {
     ensure_portable_ready(paths, cfg, false)?;
+    let _ = crate::bootstrap::ensure_projects_dir_and_defaults(paths);
     let _ = auto_relocate_portable_env(paths, &cfg.toolchain, false);
     if cfg.toolchain.auto_heal_scoop {
         let _ = auto_heal_scoop_if_needed(paths, false);
@@ -382,12 +598,103 @@ pub fn create_desktop_shortcut(paths: &PortablePaths) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_instance_name;
+    use std::path::Path;
+
+    use rusqlite::{params, Connection};
+
+    use super::{
+        create_project_in_projects_dir, file_uri_to_windows_path, is_path_inside_projects_dir,
+        list_recent_projects, sanitize_instance_name,
+    };
+    use crate::paths::PortablePaths;
 
     #[test]
     fn sanitizes_instance_names_safely() {
         assert_eq!(sanitize_instance_name("work-01"), "work-01");
         assert_eq!(sanitize_instance_name(" ../evil\\dir "), "evildir");
         assert_eq!(sanitize_instance_name("   "), "");
+    }
+
+    #[test]
+    fn decodes_file_uri_with_chinese_and_spaces() {
+        let p1 = file_uri_to_windows_path(
+            "file:///d%3A/Antigravity%20IDE/projects/2616%E7%A6%8F%E7%89%B9%E4%B8%93%E7%89%88",
+        )
+        .unwrap();
+        assert_eq!(p1, Path::new(r"D:\Antigravity IDE\projects\2616福特专版"));
+
+        let p2 = file_uri_to_windows_path(
+            "file:///d%3A/Antigravity%20IDE/projects/Phantom%20Matrix/",
+        )
+        .unwrap();
+        assert_eq!(p2, Path::new(r"D:\Antigravity IDE\projects\Phantom Matrix"));
+
+        assert!(file_uri_to_windows_path("vscode-remote://ssh-remote+host/app").is_none());
+    }
+
+    #[test]
+    fn lists_recent_projects_from_state_vscdb_and_creates_project_safely() {
+        let tmp = std::env::temp_dir().join(format!("aiderun_recent_proj_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let paths = PortablePaths::from_root(tmp.clone(), tmp.join("AideRun.exe"));
+
+        // 自动新建 projects/<name> 并拦截非法名称
+        assert!(create_project_in_projects_dir(&paths, "../escape").is_err());
+        assert!(create_project_in_projects_dir(&paths, "   ").is_err());
+        let created = create_project_in_projects_dir(&paths, "测试项目 Alpha").unwrap();
+        assert!(created.is_dir());
+        assert!(is_path_inside_projects_dir(&paths, &created.display().to_string()));
+
+        let ext_proj = tmp.join("external_repo");
+        std::fs::create_dir_all(&ext_proj).unwrap();
+        assert!(!is_path_inside_projects_dir(&paths, &ext_proj.display().to_string()));
+
+        // 写入模拟 state.vscdb：包含 projects 自身、外部目录、重复目录、已不存在目录
+        std::fs::create_dir_all(paths.state_vscdb.parent().unwrap()).unwrap();
+        let to_uri = |p: &Path| -> String {
+            let s = dunce::simplified(p)
+                .display()
+                .to_string()
+                .replace('\\', "/");
+            let mut enc = String::new();
+            for b in s.as_bytes() {
+                match b {
+                    b':' => enc.push_str("%3A"),
+                    b' ' => enc.push_str("%20"),
+                    0x80..=0xFF => enc.push_str(&format!("%{:02X}", b)),
+                    _ => enc.push(*b as char),
+                }
+            }
+            format!("file:///{enc}")
+        };
+
+        let entries_json = serde_json::json!({
+            "entries": [
+                { "folderUri": to_uri(&paths.projects_dir) },
+                { "folderUri": to_uri(&ext_proj) },
+                { "folderUri": to_uri(&created) },
+                { "folderUri": to_uri(&ext_proj) },
+                { "folderUri": to_uri(&tmp.join("ghost_deleted_dir")) }
+            ]
+        })
+        .to_string();
+
+        {
+            let conn = Connection::open(&paths.state_vscdb).unwrap();
+            conn.execute_batch("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB);")
+                .unwrap();
+            conn.execute(
+                "INSERT INTO ItemTable (key, value) VALUES (?1, ?2)",
+                params!["history.recentlyOpenedPathsList", entries_json.as_bytes()],
+            )
+            .unwrap();
+        }
+
+        let recent = list_recent_projects(&paths, 20);
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0].0, "external_repo");
+        assert_eq!(recent[1].0, "测试项目 Alpha");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

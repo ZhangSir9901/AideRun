@@ -268,14 +268,43 @@
 
   .proj-item {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 9px 12px; border-radius: 11px;
+    padding: 8px 12px; border-radius: 11px; gap: 10px;
     background: rgba(255, 255, 255, 0.26);
     border: 1px solid rgba(255, 255, 255, 0.42); font-size: 13.5px;
   }
+  .proj-meta {
+    display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 2px;
+  }
   .proj-name {
     font-weight: 600; color: var(--text-dark); overflow: hidden;
-    text-overflow: ellipsis; white-space: nowrap; max-width: 310px;
+    text-overflow: ellipsis; white-space: nowrap; max-width: 340px;
   }
+  .proj-sub {
+    font-size: 11.5px; color: var(--text-muted); overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; max-width: 340px;
+  }
+  .seg-tabs {
+    display: inline-flex; align-items: center; gap: 4px; padding: 3px;
+    border-radius: 10px; background: rgba(255, 255, 255, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.48);
+  }
+  .seg-btn {
+    border: none; border-radius: 8px; font-family: inherit;
+    font-size: 12.2px; font-weight: 600; color: var(--text-muted);
+    background: transparent; padding: 5px 11px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px;
+    transition: all 0.16s ease; white-space: nowrap;
+  }
+  .seg-btn:hover { color: var(--text-dark); background: rgba(255, 255, 255, 0.35); }
+  .seg-btn.active {
+    color: #1d4ed8; background: rgba(255, 255, 255, 0.85);
+    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.12);
+  }
+  .seg-cnt {
+    font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 99px;
+    background: rgba(26, 37, 47, 0.08); color: inherit;
+  }
+  .seg-btn.active .seg-cnt { background: rgba(37, 99, 235, 0.14); color: #1d4ed8; }
 
   .chip-wrap { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .chip {
@@ -537,14 +566,23 @@
           </div>
 
           <div class="col-stack">
-            <div class="glass-card" style="flex: 1.15; min-height: 0;">
-              <div class="card-hd">
+            <div class="glass-card" style="flex: 1.22; min-height: 0;">
+              <div class="card-hd" style="margin-bottom: 8px;">
                 <div class="card-title">项目并行多开 <span class="ver-pill">--new-window</span></div>
-                <button class="btn btn-sm" id="btn-pick-project">📂 打开任意目录</button>
+                <div style="display: flex; gap: 6px;">
+                  <button class="btn btn-accent btn-sm" id="btn-new-project" title="强制新建项目并存放于 projects/ 目录下">➕ 新建项目</button>
+                  <button class="btn btn-sm" id="btn-pick-project">📂 打开任意目录</button>
+                </div>
               </div>
-              <div class="desc-xs" style="margin-bottom: 8px;">复用主账号与扩展库，每个项目以独立窗口同时开工：</div>
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap;">
+                <div class="seg-tabs" id="proj-seg-tabs">
+                  <button class="seg-btn active" data-proj-tab="recent" id="tab-proj-recent">🕒 最近打开 <span class="seg-cnt" id="cnt-proj-recent">0</span></button>
+                  <button class="seg-btn" data-proj-tab="folder" id="tab-proj-folder">📁 projects 目录 <span class="seg-cnt" id="cnt-proj-folder">0</span></button>
+                </div>
+                <span class="desc-xs" id="proj-list-hint" style="white-space: nowrap;">新建默认归口 projects/</span>
+              </div>
               <div class="scroll-list" id="project-list">
-                <div class="desc-xs">正在扫描 projects 目录...</div>
+                <div class="desc-xs">正在扫描最近打开与 projects 目录...</div>
               </div>
             </div>
 
@@ -670,7 +708,6 @@
           <div style="display: flex; gap: 10px; flex-wrap: wrap;">
             <button class="btn btn-primary" id="btn-upgrade-online" disabled title="仅当检测到线上版本号大于本地版或选择本地安装包后激活">⬆ 一键在线无痕升级</button>
             <button class="btn" id="btn-upgrade-local">📁 选择本地安装包 (.exe / .zip)</button>
-            <button class="btn btn-warn" id="btn-upgrade-rollback">↩ 秒级回滚旧版本</button>
           </div>
         </div>
 
@@ -689,7 +726,7 @@
             <div class="card-title">无痕升级护盾与操作日志</div>
             <span class="desc-xs">绝对保护 <code>data/</code> · <code>projects/</code> · <code>tools/</code> · <code>version.dll</code> · <code>config.json</code></span>
           </div>
-          <div class="log-box" id="upg-log-box">就绪：所有官方单文件 Antigravity IDE.exe 安装包均通过 innounp-2 静默零注册表解包，自动剔除 unins000 垃圾文件并在 data/_upgrade_backup 保留回滚快照。</div>
+          <div class="log-box" id="upg-log-box">就绪：所有官方单文件 Antigravity IDE.exe 安装包均通过 innounp-2 静默零注册表解包，自动剔除 unins000 垃圾文件，升级完成零备份残留。</div>
         </div>
       </section>
 
@@ -850,6 +887,25 @@
       </div>
     </div>
 
+    <!-- 轻量磨砂弹窗 5: 强制在 projects/ 下新建项目 -->
+    <div class="modal-mask" id="modal-new-project">
+      <div class="modal-box" style="max-width: 460px;">
+        <div class="card-hd" style="margin-bottom: 0;">
+          <div class="card-title">➕ 新建便携项目</div>
+          <span class="card-badge badge-ok">强制归口 projects/</span>
+        </div>
+        <div class="desc-xs">项目目录将自动强制创建在 <code>projects/&lt;项目名&gt;</code> 下，便携迁移零散落。</div>
+        <input class="glass-input" id="inp-new-proj-name" placeholder="请输入项目文件夹名称（如 my-ai-app）" />
+        <label style="font-size: 12.8px; display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text-dark);">
+          <input type="checkbox" id="chk-new-proj-open" checked /> 创建后立即以独立窗口打开开工
+        </label>
+        <div style="display: flex; justify-content: flex-end; gap: 10px;">
+          <button class="btn btn-sm" id="btn-cancel-new-proj">取消</button>
+          <button class="btn btn-accent btn-sm" id="btn-submit-new-proj">确认创建</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 底部状态栏 -->
     <footer class="statusbar">
       <div class="status-left">
@@ -858,7 +914,7 @@
       </div>
       <div class="status-right-wrap">
         <button class="btn-self-update-pill" id="btn-self-update-pill" title="检测到 GitHub 新版本，点击立即执行无感影子热替换并自动重启"></button>
-        <div style="font-size: 12.5px; font-weight: 600; color: var(--text-muted); white-space: nowrap;" id="status-right">AideRun v1.3.12 · 右键托盘多开</div>
+        <div style="font-size: 12.5px; font-weight: 600; color: var(--text-muted); white-space: nowrap;" id="status-right">AideRun v1.3.13 · 右键托盘多开</div>
         <button class="icon-link-btn" id="btn-open-github" title="访问 GitHub 开源仓库 (ZhangSir9901/AideRun)" aria-label="访问 GitHub 开源仓库">
           <svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
             <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
@@ -964,6 +1020,93 @@
   document.getElementById('btn-open-ps').onclick = () => post('open_shell', { powershell: true });
   document.getElementById('btn-open-cmd').onclick = () => post('open_shell', { powershell: false });
   document.getElementById('btn-shortcut').onclick = () => post('create_shortcut');
+  let activeProjTab = 'recent';
+  let cachedProjects = [];
+  let cachedRecentProjects = [];
+
+  document.querySelectorAll('#proj-seg-tabs .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeProjTab = btn.dataset.projTab || 'recent';
+      document.querySelectorAll('#proj-seg-tabs .seg-btn').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      renderProjectList();
+    });
+  });
+
+  const newProjModal = document.getElementById('modal-new-project');
+  const inpNewProjName = document.getElementById('inp-new-proj-name');
+  function submitNewProject() {
+    const name = inpNewProjName.value.trim();
+    if (!name) {
+      setStatus('warn', '请输入要创建的项目名称');
+      inpNewProjName.focus();
+      return;
+    }
+    const openAfter = document.getElementById('chk-new-proj-open').checked;
+    newProjModal.classList.remove('open');
+    inpNewProjName.value = '';
+    post('create_project', { name, open_after: openAfter });
+  }
+  document.getElementById('btn-new-project').onclick = () => {
+    inpNewProjName.value = '';
+    newProjModal.classList.add('open');
+    setTimeout(() => inpNewProjName.focus(), 40);
+  };
+  document.getElementById('btn-cancel-new-proj').onclick = () => newProjModal.classList.remove('open');
+  document.getElementById('btn-submit-new-proj').onclick = submitNewProject;
+  inpNewProjName.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitNewProject();
+  });
+
+  function renderProjectList() {
+    const projBox = document.getElementById('project-list');
+    const hint = document.getElementById('proj-list-hint');
+    projBox.innerHTML = '';
+
+    const list = activeProjTab === 'folder' ? cachedProjects : cachedRecentProjects;
+    if (hint) {
+      hint.textContent = activeProjTab === 'folder' ? '扫描当前 projects/' : '新建默认归口 projects/';
+    }
+
+    if (!list || list.length === 0) {
+      projBox.innerHTML = activeProjTab === 'folder'
+        ? '<div class="desc-xs">projects/ 暂无子文件夹，可点击右上角「➕ 新建项目」快速创建。</div>'
+        : '<div class="desc-xs">暂无最近打开记录，可切换至「projects 目录」或点击右上角新建/打开项目。</div>';
+      return;
+    }
+
+    list.forEach((p) => {
+      const row = document.createElement('div');
+      row.className = 'proj-item';
+      const meta = document.createElement('div');
+      meta.className = 'proj-meta';
+
+      const span = document.createElement('span');
+      span.className = 'proj-name';
+      span.textContent = (activeProjTab === 'recent' ? '🕒 ' : '📁 ') + p.name;
+      span.title = p.path;
+      meta.appendChild(span);
+
+      if (activeProjTab === 'recent' && !p.in_projects_dir) {
+        const sub = document.createElement('span');
+        sub.className = 'proj-sub';
+        sub.textContent = p.path;
+        sub.title = p.path;
+        meta.appendChild(sub);
+      }
+
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-sm';
+      btn.textContent = '多开窗口';
+      btn.onclick = () => post('launch_project', { path: p.path, new_window: true });
+
+      row.appendChild(meta);
+      row.appendChild(btn);
+      projBox.appendChild(row);
+    });
+  }
+
   document.getElementById('btn-pick-project').onclick = () => post('pick_and_launch_project');
 
   document.getElementById('btn-launch-instance').onclick = () => {
@@ -1042,7 +1185,6 @@
     post('run_upgrade', { source: selectedLocalInstaller || null });
   };
   document.getElementById('btn-upgrade-local').onclick = () => post('pick_local_installer');
-  document.getElementById('btn-upgrade-rollback').onclick = () => post('rollback_upgrade');
 
   // Tab 4 全组件管理
   document.getElementById('btn-refresh-components').onclick = () => {
@@ -1273,28 +1415,12 @@
 
     document.getElementById('chk-smart-clean').checked = !!s.smart_clean;
 
-    // 渲染项目列表
-    const projBox = document.getElementById('project-list');
-    projBox.innerHTML = '';
-    if (!s.projects || s.projects.length === 0) {
-      projBox.innerHTML = '<div class="desc-xs">projects/ 暂无子文件夹，可点击右上角打开任意目录。</div>';
-    } else {
-      s.projects.forEach((p) => {
-        const row = document.createElement('div');
-        row.className = 'proj-item';
-        const span = document.createElement('span');
-        span.className = 'proj-name';
-        span.textContent = '📁 ' + p.name;
-        span.title = p.path;
-        const btn = document.createElement('button');
-        btn.className = 'btn btn-sm';
-        btn.textContent = '多开窗口';
-        btn.onclick = () => post('launch_project', { path: p.path, new_window: true });
-        row.appendChild(span);
-        row.appendChild(btn);
-        projBox.appendChild(row);
-      });
-    }
+    // 更新双项目列表缓存并按当前激活胶囊渲染（默认显示最近打开）
+    cachedProjects = s.projects || [];
+    cachedRecentProjects = s.recent_projects || [];
+    document.getElementById('cnt-proj-recent').textContent = String(cachedRecentProjects.length);
+    document.getElementById('cnt-proj-folder').textContent = String(cachedProjects.length);
+    renderProjectList();
 
     // 渲染隔离分身筹码
     const chipWrap = document.getElementById('instance-chips');

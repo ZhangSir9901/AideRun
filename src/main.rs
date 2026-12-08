@@ -140,6 +140,12 @@ fn main() {
     // 启动即时全自动巡检：强制检查遥测并物理关闭（若用户在 IDE 内部篡改开启，立即覆写回关闭）
     if let Ok(paths) = PortablePaths::discover() {
         let _ = bootstrap::enforce_disable_telemetry(&paths);
+        // 仅在 IDE 已就绪或 data/ 目录存在时自动确保 projects/ 与默认路径锁定（严守空目录不提前建目录原则）
+        if bootstrap::inspect_portable_env_status(&paths) == bootstrap::PortableEnvStatus::ReadyPortable
+            || paths.data_dir.is_dir()
+        {
+            let _ = bootstrap::ensure_projects_dir_and_defaults(&paths);
+        }
     }
 
     // 1. 默认双击无参数，或显式传入 `panel` / `gui` 时，弹出 860x560 水晶玻璃拟态控制面板（选项 A）
@@ -192,7 +198,13 @@ fn run_silent_launch(raw_args: &[String]) -> Result<()> {
     let paths = PortablePaths::discover()?;
     let cfg = LauncherConfig::load_or_default(&paths.launcher_config);
 
-    // 启动前强制检查遥测并物理关闭
+    // 启动前强制检查遥测并物理关闭，同时确保 projects 目录就绪及默认新建路径锁定
+    let _ = bootstrap::enforce_disable_telemetry(&paths);
+    if bootstrap::inspect_portable_env_status(&paths) == bootstrap::PortableEnvStatus::ReadyPortable
+        || paths.data_dir.is_dir()
+    {
+        let _ = bootstrap::ensure_projects_dir_and_defaults(&paths);
+    }
     let _ = bootstrap::enforce_disable_telemetry(&paths);
 
     // 解析可选 `--silent` / `-s` 与 `--instance <名称>`
@@ -350,7 +362,7 @@ fn print_help() {
     println!("  sanitize [--full] [--yes]    打包前原生 SQLite 隐私脱敏（保留简体中文与免权限规则）");
     println!("  pack-prep [--yes]            一键执行“脱敏 + 彻底瘦身”，准备好直接压缩分发");
     println!("  check-update                 从 antigravity.google/download 与 /releases 检测新版");
-    println!("  upgrade [<安装包或URL>] [--check|--rollback|--clean-backup|--yes]");
+    println!("  upgrade [<安装包或URL>] [--check|--clean-backup|--yes]");
     println!("                               零注册表解包并原子升级 Antigravity IDE 内核");
     println!("  tools <list|install|upgrade|add-custom|remove>    零软链接原生便携组件管理平台");
     println!("  doctor                       一键便携环境健康体检");

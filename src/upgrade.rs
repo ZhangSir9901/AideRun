@@ -166,7 +166,7 @@ pub struct UpgradeOutcome {
     pub cancelled: bool,
 }
 
-/// 处理 `upgrade` 命令（支持在线自动升级、本地单文件安装包、URL 直传、--rollback、--clean-backup）
+/// 处理 `upgrade` 命令（支持在线自动升级、本地单文件安装包、URL 直传、--clean-backup）
 pub fn handle_upgrade_command(
     args: &[String],
     paths: &PortablePaths,
@@ -174,9 +174,6 @@ pub fn handle_upgrade_command(
 ) -> Result<()> {
     if args.iter().any(|a| a == "--check") {
         return handle_check_update(paths, cfg);
-    }
-    if args.iter().any(|a| a == "--rollback") {
-        return rollback_upgrade(paths);
     }
     if args.iter().any(|a| a == "--clean-backup") {
         return clean_upgrade_backups(paths);
@@ -275,8 +272,7 @@ pub fn execute_upgrade(
         );
 
         apply_atomic_core_swap(&payload_dir, paths)?;
-        println!("[√] Antigravity IDE 无痕升级完成！（已保留 data/、projects/、tools/、version.dll 与 config.json）");
-        println!("    若新版本启动异常，可执行 `AideRun.exe upgrade --rollback` 秒级回退旧版。");
+        println!("[√] Antigravity IDE 无痕升级完成！（已保留 data/、projects/、tools/、version.dll 与 config.json，零备份残留）");
         Ok(UpgradeOutcome {
             old_version: old_ver,
             new_version: new_ver,
@@ -453,13 +449,16 @@ fn is_valid_ide_payload_dir(dir: &Path) -> bool {
     dir.join("Antigravity IDE.exe").is_file() && dir.join("resources").is_dir()
 }
 
-/// 白名单保护替换 IDE 内核：先将旧内核备份至 `data/_upgrade_backup/<ts>/`，再部署新内核
+/// 白名单保护替换 IDE 内核：写入期通过 `data/cache/temp/` 瞬时暂存防异常损坏，升级完成后立即销毁且顺手清除历史 `_upgrade_backup`
 pub fn apply_atomic_core_swap(new_payload_dir: &Path, paths: &PortablePaths) -> Result<()> {
     let ts = Local::now().format("%Y%m%d_%H%M%S").to_string();
-    let backup_dir = paths.upgrade_backup_dir.join(&ts);
-    std::fs::create_dir_all(&backup_dir)?;
+    let swap_dir = paths
+        .temp_dir
+        .join(format!("_core_swap_{}_{}", ts, std::process::id()));
+    let _ = std::fs::remove_dir_all(&swap_dir);
+    std::fs::create_dir_all(&swap_dir)?;
 
-    // 1. 仅迁移将被新内核覆盖或属于旧 IDE 核心的文件至回滚备份目录
+    // 1. 仅迁移将被新内核覆盖或属于旧 IDE 核心的文件至瞬时事务暂存目录
     for entry in std::fs::read_dir(&paths.root)?.flatten() {
         let existing = entry.path();
         let Some(name_str) = existing.file_name().and_then(|n| n.to_str()) else {
@@ -470,7 +469,7 @@ pub fn apply_atomic_core_swap(new_payload_dir: &Path, paths: &PortablePaths) -> 
         }
         let is_core_item = new_payload_dir.join(name_str).exists() || is_known_ide_core_item(name_str);
         if is_core_item {
-            let dst = backup_dir.join(name_str);
+            let dst = swap_dir.join(name_str);
             move_or_copy_replace(&existing, &dst)?;
         }
     }
@@ -486,34 +485,18 @@ pub fn apply_atomic_core_swap(new_payload_dir: &Path, paths: &PortablePaths) -> 
         }
         let dst = paths.root.join(name_str);
         if let Err(err) = move_or_copy_replace(&src, &dst) {
-            // 异常时立刻自动回滚旧版
-            let _ = restore_backup_dir(&backup_dir, paths);
-            return Err(err).context("写入新版内核失败，已自动回滚到原版本");
+            // 写入期间异常：立即从瞬时暂存区还原旧内核
+            let _ = restore_backup_dir(&swap_dir, paths);
+            return Err(err).context("写入新版内核失败，已自动还原原版本");
         }
     }
 
-    Ok(())
-}
-
-/// 回滚至最近一次升级保留的旧内核快照
-pub fn rollback_upgrade(paths: &PortablePaths) -> Result<()> {
-    let blockers = find_blocking_ide_processes(&paths.root);
-    if !blockers.is_empty() {
-        anyhow::bail!("检测到 Antigravity IDE 仍在运行，请先关闭后再执行回滚。");
+    // 3. 写入全部成功：立即删除瞬时暂存区，并彻底清理老版本可能遗留的 data/_upgrade_backup，做到零备份残留
+    let _ = std::fs::remove_dir_all(&swap_dir);
+    if paths.upgrade_backup_dir.is_dir() {
+        let _ = std::fs::remove_dir_all(&paths.upgrade_backup_dir);
     }
-    let mut snapshots: Vec<PathBuf> = std::fs::read_dir(&paths.upgrade_backup_dir)
-        .context("未找到任何可供回滚的升级备份记录 (data/_upgrade_backup)")?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
-    snapshots.sort();
-    let latest = snapshots
-        .pop()
-        .context("升级备份目录为空，无版本可回滚。")?;
 
-    restore_backup_dir(&latest, paths)?;
-    println!("[√] 已成功回滚到升级前快照: {}", paths.rel_display(&latest));
     Ok(())
 }
 
@@ -824,6 +807,13 @@ mod tests {
         let payload = tmp.join("payload");
         std::fs::create_dir_all(root.join("data")).unwrap();
         std::fs::create_dir_all(root.join("resources").join("app")).unwrap();
+        // 预先放入历史遗留 _upgrade_backup，验证新升级流程顺手清除且不留任何新备份
+        std::fs::create_dir_all(root.join("data").join("_upgrade_backup").join("legacy")).unwrap();
+        std::fs::write(
+            root.join("data").join("_upgrade_backup").join("legacy").join("old.bin"),
+            b"legacy",
+        )
+        .unwrap();
         std::fs::write(root.join("data").join("keep.txt"), b"user_data").unwrap();
         std::fs::write(root.join("version.dll"), b"proxy_dll").unwrap();
         std::fs::write(root.join("config.json"), b"proxy_cfg").unwrap();
@@ -842,9 +832,13 @@ mod tests {
         assert_eq!(std::fs::read(root.join("config.json")).unwrap(), b"proxy_cfg");
         assert_eq!(std::fs::read(root.join("data").join("keep.txt")).unwrap(), b"user_data");
         assert!(!root.join("unins000.exe").exists());
-
-        rollback_upgrade(&paths).unwrap();
-        assert_eq!(std::fs::read(root.join("Antigravity IDE.exe")).unwrap(), b"old_ide");
+        assert!(!paths.upgrade_backup_dir.exists());
+        if let Ok(rd) = std::fs::read_dir(&paths.temp_dir) {
+            for entry in rd.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                assert!(!name.starts_with("_core_swap_"), "不应残留瞬时交换目录: {name}");
+            }
+        }
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

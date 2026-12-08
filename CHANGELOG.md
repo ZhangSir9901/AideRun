@@ -1,6 +1,23 @@
 <!-- AideRun - 便携版一体化启动器更新日志（简体中文） -->
 # 更新日志 (AideRun)
 
+## [1.3.13] - 2026-12-08
+
+### 取消升级备份残留、强制归口 projects 目录并升级双项目列表切换
+- **彻底取消 IDE 升级后残留的 `data/_upgrade_backup` 备份 (`src/upgrade.rs`, `src/bootstrap.rs`, `src/gui.rs`, `src/menu.rs`, `src/main.rs`, `assets/panel.html`)**：
+  - **写入期瞬时保护 + 升级后零备份残留**：将替换内核期间的旧文件临时挪至 `data/cache/temp/_core_swap_*` 瞬时事务暂存区；若写盘期间出错仍可自动还原保护现有环境；**一旦新版内核全部写入完成，立即销毁瞬时暂存区并顺手清理历史遗留的 `data/_upgrade_backup/`**，绝不在磁盘留下数百 MB 无用备份；
+  - **界面与入口精简**：移除 Tab 3 中已无意义的「↩ 秒级回滚旧版本」按钮、后端 `rollback_upgrade` 动作以及终端菜单旧项，保留一键清理老版本遗留快照的兼容扫描入口。
+- **自动确保 `projects` 目录存在并强制新建项目归口 (`src/bootstrap.rs`, `src/launch.rs`, `src/main.rs`)**：
+  - 程序每次检测与启动时（严守空目录不提前建目录原则，仅在 IDE 环境已就绪时）自动检测当前目录下是否存在 `projects/` 文件夹，缺失则立即自动新建；
+  - **IDE 级原生路径锁死**：自动合并更新 `data/user-data/User/settings.json` 中的 `files.dialog.defaultPath` 与 `git.defaultCloneDirectory`，精准锁定至当前便携 `<根目录>\projects`（完整保留用户已有主题、字体等个性化配置，并兼容 U 盘跨盘符自动刷新）；
+  - **面板新建项目强制归口**：新增 `create_project_in_projects_dir` 后端校验与安全创建引擎（防路径穿越与非法字符），确保通过面板新建的所有项目均强制存放在 `projects/` 目录下。
+- **Tab 1「项目并行多开」升级为双分区切换胶囊 (`assets/panel.html`, `src/gui.rs`, `src/launch.rs`)**：
+  - **默认展示「🕒 最近打开」列表**：以只读模式安全查询 IDE `state.vscdb`（`history.recentlyOpenedPathsList`）与 `storage.json`，完美支持 UTF-8 中文路径与空格解码，合并当前会话刚打开/新建的项目实时置顶，一键多开独立窗口；
+  - **一键切换「📁 projects 目录」列表**：实时扫描并展示当前便携 `projects/` 目录内的全部直属项目，并显示双列表实时项目计数徽标；
+  - **「➕ 新建项目」快捷弹窗**：点击右上角即可在 `projects/` 下秒建项目文件夹并立即多开新窗口开工。
+- **单元测试扩充与版本同步**：
+  - 新增 `ensures_projects_dir_and_locks_ide_default_paths`、`decodes_file_uri_with_chinese_and_spaces`、`lists_recent_projects_from_state_vscdb_and_creates_project_safely` 并更新升级零残留断言，版本号同步升级至 `v1.3.13`。
+
 ## [1.3.12] - 2026-11-22
 
 ### 全自动物理强闭遥测、升级心跳检测引擎与 innounp 组件新版探测加固

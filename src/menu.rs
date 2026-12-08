@@ -113,9 +113,8 @@ fn handle_upgrade_submenu(paths: &PortablePaths, cfg: &LauncherConfig) {
     println!("  [1] 联网检测 https://antigravity.google 最新版本");
     println!("  [2] 在线自动下载并无痕升级（零注册表）");
     println!("  [3] 从本地已下载的单文件安装包 (如 Antigravity IDE.exe) 升级");
-    println!("  [4] 回滚至升级前旧版本快照 (--rollback)");
-    println!("  [5] 清理历史升级备份快照 (--clean-backup)");
-    let sel = prompt_line("请选择 [1-5]: ").unwrap_or_default();
+    println!("  [4] 清理老版本遗留的历史升级备份 (--clean-backup)");
+    let sel = prompt_line("请选择 [1-4]: ").unwrap_or_default();
     let res = match sel.as_str() {
         "1" => handle_check_update(paths, cfg),
         "2" => handle_upgrade_command(&[], paths, cfg),
@@ -127,8 +126,7 @@ fn handle_upgrade_submenu(paths: &PortablePaths, cfg: &LauncherConfig) {
             }
             handle_upgrade_command(&[trimmed], paths, cfg)
         }
-        "4" => handle_upgrade_command(&["--rollback".to_string()], paths, cfg),
-        "5" => handle_upgrade_command(&["--clean-backup".to_string()], paths, cfg),
+        "4" => handle_upgrade_command(&["--clean-backup".to_string()], paths, cfg),
         _ => return,
     };
     if let Err(err) = res {

@@ -11,7 +11,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/github/stars/ZhangSir9901/AideRun?style=flat-square&color=3498db&logo=github" alt="stars">
-  <img src="https://img.shields.io/badge/version-v1.3.12-1abc9c?style=flat-square" alt="version">
+  <img src="https://img.shields.io/badge/version-v1.3.13-1abc9c?style=flat-square" alt="version">
   <img src="https://img.shields.io/github/issues/ZhangSir9901/AideRun?style=flat-square&color=f1c40f" alt="issues">
   <img src="https://img.shields.io/badge/arch-x86__64-lightgrey?style=flat-square" alt="arch">
   <img src="https://img.shields.io/badge/OS-Win10_11-success?style=flat-square" alt="os">
@@ -85,7 +85,7 @@
   <tr>
     <td align="center" width="50%">
       <img src="./jpg/启动与多开.jpg" alt="启动与多开" /><br />
-      <sub><b>启动与多开</b>：主工作台状态透视、项目并行多开与独立隔离分身</sub>
+      <sub><b>启动与多开</b>：主工作台透视、双项目列表（最近打开 / projects 归口）与隔离分身</sub>
     </td>
     <td align="center" width="50%">
       <img src="./jpg/清理与打包.jpg" alt="清理与打包" /><br />
@@ -95,7 +95,7 @@
   <tr>
     <td align="center" width="50%">
       <img src="./jpg/检测与升级.jpg" alt="检测与升级" /><br />
-      <sub><b>检测与升级</b>：官方 IDE 零注册表原子升级回滚 &amp; 启动器无感自更新</sub>
+      <sub><b>检测与升级</b>：官方 IDE 零注册表无痕原子升级（零备份残留） &amp; 启动器心跳自更新</sub>
     </td>
     <td align="center" width="50%">
       <img src="./jpg/全组件管理.jpg" alt="全组件管理" /><br />
@@ -185,7 +185,7 @@ AideRun/
 │   ├── bootstrap.rs          # 便携骨架搭建、环境诊断与官方安装包解包引擎
 │   ├── proxy.rs              # 常见代理端口并发扫描、Google 校验与配置同步
 │   ├── env.rs                # 彻底便携环境变量注入（含 HOMEDRIVE / HOMEPATH）
-│   ├── upgrade.rs            # Antigravity IDE 内核检测升级与异常回滚
+│   ├── upgrade.rs            # Antigravity IDE 内核检测与零备份无痕原子升级
 │   ├── clean.rs / sanitize.rs# 垃圾缓存统计清理与 SQLite 隐私脱敏
 │   └── ...
 ├── .cargo/config.toml        # Cargo 编译目标重定向与静态 CRT 配置

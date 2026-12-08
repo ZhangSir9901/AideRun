@@ -212,9 +212,6 @@ where
         });
 
         apply_atomic_core_swap(&payload_dir, paths).context("写入便携版核心程序文件失败")?;
-        if paths.upgrade_backup_dir.is_dir() {
-            let _ = std::fs::remove_dir_all(&paths.upgrade_backup_dir);
-        }
 
         // 可选部署 1：免 TUN 强制代理工具 (antigravity-proxy v2.6.3)
         if options.deploy_proxy {
@@ -375,11 +372,8 @@ pub fn ensure_portable_ready(
 
         let unpack_res = (|| -> Result<()> {
             let payload_dir = unpack_ide_package(&paths.ide_exe, &stage_dir, paths)?;
-            // 移除原有安装包文件占位，将解包后的真实内核放入根目录（随后删除临时备份）
+            // 移除原有安装包文件占位，将解包后的真实内核放入根目录（无备份残留）
             apply_atomic_core_swap(&payload_dir, paths)?;
-            if paths.upgrade_backup_dir.is_dir() {
-                let _ = std::fs::remove_dir_all(&paths.upgrade_backup_dir);
-            }
             Ok(())
         })();
         let _ = std::fs::remove_dir_all(&stage_dir);
@@ -543,10 +537,71 @@ pub fn seed_default_portable_configs(paths: &PortablePaths, cfg: &LauncherConfig
         created_any = true;
     }
 
-    // 始终执行安全防御：关闭所有已存在或新建配置的遥测开关
+    // 始终执行安全防御：关闭所有已存在或新建配置的遥测开关，并锁定 projects 默认路径
     let _ = enforce_disable_telemetry(paths);
+    let _ = ensure_projects_dir_and_defaults(paths);
 
     Ok(created_any)
+}
+
+/// 自动检测当前目录是否存在 `projects` 文件夹（缺失则自动新建），并将 IDE 新建/克隆/打开默认目录锁定至 `projects/`
+pub fn ensure_projects_dir_and_defaults(paths: &PortablePaths) -> Result<bool> {
+    let mut changed = false;
+
+    if !paths.projects_dir.is_dir() {
+        std::fs::create_dir_all(&paths.projects_dir)?;
+        changed = true;
+    }
+
+    let projects_str = dunce::simplified(&paths.projects_dir)
+        .display()
+        .to_string();
+
+    if let Some(parent) = paths.settings_json.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let mut val: serde_json::Value = if paths.settings_json.is_file() {
+        std::fs::read_to_string(&paths.settings_json)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .filter(|v: &serde_json::Value| v.is_object())
+            .unwrap_or_else(|| serde_json::json!({}))
+    } else {
+        serde_json::json!({})
+    };
+
+    if let Some(obj) = val.as_object_mut() {
+        let mut json_dirty = !paths.settings_json.is_file();
+
+        for key in ["files.dialog.defaultPath", "git.defaultCloneDirectory"] {
+            let needs_update = obj
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(|s| s != projects_str)
+                .unwrap_or(true);
+            if needs_update {
+                obj.insert(key.to_string(), serde_json::json!(projects_str));
+                json_dirty = true;
+            }
+        }
+
+        if obj
+            .get("telemetry.telemetryLevel")
+            .and_then(|v| v.as_str())
+            != Some("off")
+        {
+            obj.insert("telemetry.telemetryLevel".to_string(), serde_json::json!("off"));
+            json_dirty = true;
+        }
+
+        if json_dirty {
+            std::fs::write(&paths.settings_json, serde_json::to_string_pretty(&val)?)?;
+            changed = true;
+        }
+    }
+
+    Ok(changed)
 }
 
 fn has_installed_toolchain(paths: &PortablePaths) -> bool {
@@ -1081,6 +1136,40 @@ mod tests {
 
         // 再次调用应无修改，保持幂等
         assert!(!enforce_disable_telemetry(&paths).unwrap());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn ensures_projects_dir_and_locks_ide_default_paths() {
+        let tmp = std::env::temp_dir().join(format!("aiderun_proj_lock_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let paths = PortablePaths::from_root(tmp.clone(), tmp.join("AideRun.exe"));
+
+        // 预先写入用户已有配置，验证合并过程完整保留原有配置
+        std::fs::create_dir_all(paths.settings_json.parent().unwrap()).unwrap();
+        std::fs::write(
+            &paths.settings_json,
+            r#"{"workbench.colorTheme": "Solarized Light"}"#,
+        )
+        .unwrap();
+
+        assert!(!paths.projects_dir.is_dir());
+        let changed = ensure_projects_dir_and_defaults(&paths).unwrap();
+        assert!(changed);
+        assert!(paths.projects_dir.is_dir());
+
+        let raw = std::fs::read_to_string(&paths.settings_json).unwrap();
+        let val: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let expected_dir = dunce::simplified(&paths.projects_dir).display().to_string();
+        assert_eq!(val["workbench.colorTheme"], "Solarized Light");
+        assert_eq!(val["files.dialog.defaultPath"], expected_dir);
+        assert_eq!(val["git.defaultCloneDirectory"], expected_dir);
+        assert_eq!(val["telemetry.telemetryLevel"], "off");
+
+        // 二次调用应保持幂等
+        assert!(!ensure_projects_dir_and_defaults(&paths).unwrap());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

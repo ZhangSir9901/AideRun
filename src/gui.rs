@@ -1,7 +1,7 @@
 // AideRun - 1120x700 水晶玻璃拟态 WebView2 控制台、启动前置子窗口编排、防闪退护盾与系统托盘事件引擎
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,8 +31,9 @@ use crate::console::{show_error_dialog, to_wide_null};
 use crate::doctor::collect_doctor_report;
 use crate::env::apply_proxy_and_tools_to_self;
 use crate::launch::{
-    create_desktop_shortcut, launch_ide_isolated_instance, launch_ide_new_window,
-    list_isolated_instances, list_project_folders, pick_folder_dialog, pick_installer_file_dialog,
+    create_desktop_shortcut, create_project_in_projects_dir, is_path_inside_projects_dir,
+    launch_ide_isolated_instance, launch_ide_new_window, list_isolated_instances,
+    list_project_folders, list_recent_projects, pick_folder_dialog, pick_installer_file_dialog,
     spawn_portable_shell_window,
 };
 use crate::paths::PortablePaths;
@@ -58,7 +59,7 @@ use crate::toolbox::{
 };
 use crate::upgrade::{
     check_latest_release, compare_semver, execute_upgrade, is_inno_setup_installer,
-    read_local_versions, rollback_upgrade,
+    read_local_versions,
 };
 
 /// 控制台主窗口与所有前置引导子窗口统一的逻辑像素宽度
@@ -100,10 +101,11 @@ struct ActiveProcItem {
     name: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 struct ProjectItem {
     name: String,
     path: String,
+    in_projects_dir: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -130,6 +132,7 @@ struct DashboardState {
     active_procs: Vec<ActiveProcItem>,
     smart_clean: bool,
     projects: Vec<ProjectItem>,
+    recent_projects: Vec<ProjectItem>,
     instances: Vec<String>,
     data_total_fmt: String,
     daily_clean_fmt: String,
@@ -156,6 +159,7 @@ struct SharedApp {
     smart_boot_checked: Arc<AtomicBool>,
     self_update_checked: Arc<AtomicBool>,
     startup_notice: Arc<Mutex<Option<(String, String)>>>,
+    session_recent: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 struct BusyGuard(Arc<AtomicBool>);
@@ -376,6 +380,7 @@ fn build_main_runtime(
         smart_boot_checked: Arc::new(AtomicBool::new(false)),
         self_update_checked: Arc::new(AtomicBool::new(false)),
         startup_notice: Arc::new(Mutex::new(startup_notice)),
+        session_recent: Arc::new(Mutex::new(Vec::new())),
     };
 
     // 启动后台轻量守护线程：监听 IDE 进程退出后执行「程序智能清理」
@@ -860,13 +865,49 @@ fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
             let cfg = read_cfg(app);
             match launch_ide_new_window(&app.paths, &cfg, Some(&target), new_win) {
                 Ok(()) => {
+                    record_session_recent(app, &target);
+                    push_state(app);
                     emit_status(&app.proxy, "ok", "项目新窗口已启动（面板收起至托盘）", None);
                     let _ = app.proxy.send_event(AppEvent::HideToTray);
                 }
                 Err(e) => emit_status(&app.proxy, "err", &format!("项目多开失败: {e:#}"), None),
             }
         }
+        "create_project" => {
+            let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let open_after = payload.get("open_after").and_then(|v| v.as_bool()).unwrap_or(true);
+            match create_project_in_projects_dir(&app.paths, name) {
+                Ok(created_dir) => {
+                    record_session_recent(app, &created_dir);
+                    push_state(app);
+                    if open_after {
+                        let cfg = read_cfg(app);
+                        match launch_ide_new_window(&app.paths, &cfg, Some(&created_dir), true) {
+                            Ok(()) => {
+                                emit_status(
+                                    &app.proxy,
+                                    "ok",
+                                    &format!("已在 projects/ 创建项目并多开窗口: {}", created_dir.display()),
+                                    None,
+                                );
+                                let _ = app.proxy.send_event(AppEvent::HideToTray);
+                            }
+                            Err(e) => emit_status(&app.proxy, "err", &format!("项目已创建但启动失败: {e:#}"), None),
+                        }
+                    } else {
+                        emit_status(
+                            &app.proxy,
+                            "ok",
+                            &format!("已在 projects/ 创建项目: {}", created_dir.display()),
+                            None,
+                        );
+                    }
+                }
+                Err(e) => emit_status(&app.proxy, "err", &format!("新建项目失败: {e:#}"), None),
+            }
+        }
         "pick_and_launch_project" => {
+            let _ = crate::bootstrap::ensure_projects_dir_and_defaults(&app.paths);
             let init_dir = if app.paths.projects_dir.is_dir() {
                 app.paths.projects_dir.clone()
             } else {
@@ -876,6 +917,8 @@ fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
                 let cfg = read_cfg(app);
                 match launch_ide_new_window(&app.paths, &cfg, Some(&dir), true) {
                     Ok(()) => {
+                        record_session_recent(app, &dir);
+                        push_state(app);
                         emit_status(
                             &app.proxy,
                             "ok",
@@ -1181,21 +1224,6 @@ fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
                     emit_status(&app.proxy, "err", &format!("升级失败: {e:#}"), Some("upg-log-box"));
                     emit_event_json(&app.proxy, json!({ "kind": "upgrade_done", "ok": false }));
                 }
-            }
-        }
-        "rollback_upgrade" => {
-            let Some(_guard) = BusyGuard::try_acquire(&app.busy_upgrade) else {
-                emit_status(&app.proxy, "warn", "升级任务正在执行中，请稍候...", Some("upg-log-box"));
-                return;
-            };
-            emit_status(&app.proxy, "busy", "正在回滚至升级前内核快照...", Some("upg-log-box"));
-            match rollback_upgrade(&app.paths) {
-                Ok(()) => {
-                    sync_update_cache_after_local_change(app, None);
-                    emit_status(&app.proxy, "ok", "已成功回滚至上一版本内核", Some("upg-log-box"));
-                    push_state(app);
-                }
-                Err(e) => emit_status(&app.proxy, "err", &format!("回滚失败: {e:#}"), Some("upg-log-box")),
             }
         }
         "refresh_components" => {
@@ -1523,6 +1551,26 @@ fn emit_cached_update(proxy: &EventLoopProxy<AppEvent>, c: &CachedUpdateCheck) {
     }
 }
 
+fn record_session_recent(app: &SharedApp, dir: &Path) {
+    let clean = dunce::simplified(dir).to_path_buf();
+    let path_str = clean.display().to_string();
+    let name = clean
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| path_str.clone());
+    let mut guard = app
+        .session_recent
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    guard.retain(|(_, p)| !p.eq_ignore_ascii_case(&path_str));
+    guard.insert(0, (name, path_str));
+    if guard.len() > 20 {
+        guard.truncate(20);
+    }
+}
+
 fn push_state(app: &SharedApp) {
     let cfg = read_cfg(app);
     let cached_remote = app
@@ -1530,7 +1578,12 @@ fn push_state(app: &SharedApp) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let state = build_dashboard_state(&app.paths, &cfg, &cached_remote);
+    let session_recent = app
+        .session_recent
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let state = build_dashboard_state(&app.paths, &cfg, &cached_remote, &session_recent);
     emit_event_json(&app.proxy, json!({ "kind": "state", "state": state }));
 }
 
@@ -1538,7 +1591,11 @@ fn build_dashboard_state(
     paths: &PortablePaths,
     cfg: &LauncherConfig,
     cached_remote: &HashMap<String, String>,
+    session_recent: &[(String, String)],
 ) -> DashboardState {
+    if paths.data_dir.is_dir() || paths.ide_exe.is_file() {
+        let _ = crate::bootstrap::ensure_projects_dir_and_defaults(paths);
+    }
     let ide_installed = paths.ide_exe.is_file();
     let ide_needs_unpack =
         ide_installed && !paths.resources_dir.is_dir() && is_inno_setup_installer(&paths.ide_exe);
@@ -1569,8 +1626,34 @@ fn build_dashboard_state(
 
     let projects = list_project_folders(paths)
         .into_iter()
-        .map(|(name, path)| ProjectItem { name, path })
+        .map(|(name, path)| ProjectItem {
+            name,
+            path,
+            in_projects_dir: true,
+        })
         .collect();
+
+    let mut recent_projects = Vec::<ProjectItem>::new();
+    let mut seen_recent = std::collections::HashSet::<String>::new();
+    for (name, path) in session_recent
+        .iter()
+        .cloned()
+        .chain(list_recent_projects(paths, 20))
+    {
+        if recent_projects.len() >= 20 {
+            break;
+        }
+        let key = path.trim_end_matches(['\\', '/']).to_ascii_lowercase();
+        if key.is_empty() || !seen_recent.insert(key) {
+            continue;
+        }
+        let in_projects_dir = is_path_inside_projects_dir(paths, &path);
+        recent_projects.push(ProjectItem {
+            name,
+            path,
+            in_projects_dir,
+        });
+    }
 
     let instances = list_isolated_instances(paths);
     let (data_bytes, _) = measure_path_size(&paths.data_dir);
@@ -1594,6 +1677,7 @@ fn build_dashboard_state(
         active_procs,
         smart_clean: cfg.launch.smart_clean,
         projects,
+        recent_projects,
         instances,
         data_total_fmt: format_bytes(data_bytes),
         daily_clean_fmt,
