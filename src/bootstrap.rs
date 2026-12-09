@@ -1,6 +1,6 @@
 // AideRun - 首次纯净目录自动便携环境部署、环境完整性诊断与官方安装包原地解包引擎
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -10,7 +10,7 @@ use crate::console::{init_console, prompt_confirm, ConsoleModeKind};
 use crate::env::apply_proxy_and_tools_to_self;
 use crate::net::{download_file_with_progress, extract_archive_clean};
 use crate::paths::PortablePaths;
-use crate::proxy::{parse_proxy_string, read_windows_system_proxy, resolve_and_sync_proxy};
+use crate::proxy::resolve_and_sync_proxy;
 use crate::toolbox::install_portable_tool;
 use crate::upgrade::{
     apply_atomic_core_swap, check_latest_release, copy_dir_recursive, is_inno_setup_installer,
@@ -40,7 +40,6 @@ pub struct DeployProgress {
 /// 首次官网便携部署的可选集成组件
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeployOptions {
-    pub deploy_proxy: bool,
     pub deploy_chinese: bool,
     pub deploy_agent_dev_kit: bool,
 }
@@ -48,7 +47,6 @@ pub struct DeployOptions {
 impl Default for DeployOptions {
     fn default() -> Self {
         Self {
-            deploy_proxy: true,
             deploy_chinese: true,
             deploy_agent_dev_kit: true,
         }
@@ -213,35 +211,7 @@ where
 
         apply_atomic_core_swap(&payload_dir, paths).context("写入便携版核心程序文件失败")?;
 
-        // 可选部署 1：免 TUN 强制代理工具 (antigravity-proxy v2.6.3)
-        if options.deploy_proxy {
-            on_progress(DeployProgress {
-                percent: 86,
-                stage: "部署免 TUN 强制代理工具 (v2.6.3)".to_string(),
-                detail: "正在从开源仓库下载并安装 version.dll 与 config.json...".to_string(),
-                log_line: Some("[*] 正在获取免 TUN 强制代理工具 (antigravity-proxy v2.6.3)...".to_string()),
-            });
-            match deploy_antigravity_proxy(paths, cfg, &stage_dir) {
-                Ok(()) => {
-                    on_progress(DeployProgress {
-                        percent: 90,
-                        stage: "免 TUN 代理工具部署完成".to_string(),
-                        detail: "已释放 version.dll 与 config.json，并同步本地代理配置".to_string(),
-                        log_line: Some("[√] 免 TUN 强制代理工具部署成功！无需开启 TUN 模式即可直连".to_string()),
-                    });
-                }
-                Err(err) => {
-                    on_progress(DeployProgress {
-                        percent: 90,
-                        stage: "代理工具部署提示".to_string(),
-                        detail: format!("代理组件下载跳过: {err}"),
-                        log_line: Some(format!("[!] 下载免 TUN 代理工具遇到网络警告（已跳过）: {err}")),
-                    });
-                }
-            }
-        }
-
-        // 可选部署 2：官方简体中文语言包 (ms-ceintl.vscode-language-pack-zh-hans)
+        // 可选部署 1：官方简体中文语言包 (ms-ceintl.vscode-language-pack-zh-hans)
         if options.deploy_chinese {
             on_progress(DeployProgress {
                 percent: 91,
@@ -614,89 +584,6 @@ fn has_installed_toolchain(paths: &PortablePaths) -> bool {
         }
     }
     false
-}
-
-/// 下载并部署 antigravity-proxy v2.6.3 免 TUN 代理工具，并根据当前网络智能同步 proxy 参数
-pub fn deploy_antigravity_proxy(
-    paths: &PortablePaths,
-    cfg: &LauncherConfig,
-    stage_dir: &Path,
-) -> Result<()> {
-    let zip_path = stage_dir.join("antigravity-proxy.zip");
-    let extract_dir = stage_dir.join("proxy_extract");
-    let _ = std::fs::remove_dir_all(&extract_dir);
-    let _ = std::fs::remove_file(&zip_path);
-
-    let urls = [
-        "https://github.com/yuaotian/antigravity-proxy/releases/download/v2.6.3/antigravity-proxy-v2.6.3-ide-win-x64.zip",
-        "https://ghproxy.net/https://github.com/yuaotian/antigravity-proxy/releases/download/v2.6.3/antigravity-proxy-v2.6.3-ide-win-x64.zip",
-    ];
-
-    let mut downloaded = false;
-    for url in urls {
-        if download_file_with_progress(url, &zip_path, |_, _, _| {}).is_ok() {
-            downloaded = true;
-            break;
-        }
-    }
-    if !downloaded {
-        anyhow::bail!("无法从开源仓库下载免 TUN 代理工具 release 资源");
-    }
-
-    extract_archive_clean(&zip_path, &extract_dir, paths, false)?;
-
-    // 递归查找 version.dll 与 config.json
-    let mut found_dll: Option<PathBuf> = None;
-    let mut found_cfg: Option<PathBuf> = None;
-    for entry in walkdir::WalkDir::new(&extract_dir).into_iter().flatten() {
-        let path = entry.path();
-        if path.is_file() {
-            let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if fname.eq_ignore_ascii_case("version.dll") && found_dll.is_none() {
-                found_dll = Some(path.to_path_buf());
-            } else if fname.eq_ignore_ascii_case("config.json") && found_cfg.is_none() {
-                found_cfg = Some(path.to_path_buf());
-            }
-        }
-    }
-
-    let dll_src = found_dll.context("未在代理工具压缩包中找到 version.dll")?;
-    let cfg_src = found_cfg.context("未在代理工具压缩包中找到 config.json")?;
-
-    let dest_dll = paths.root.join("version.dll");
-    let dest_cfg = paths.root.join("config.json");
-
-    std::fs::copy(&dll_src, &dest_dll)?;
-
-    // 读取 config.json 并根据当前网络环境智能更新 proxy 端口
-    let mut cfg_val: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&cfg_src)?)
-        .unwrap_or_else(|_| serde_json::json!({}));
-
-    // 智能获取当前代理端点
-    let active_ep = cfg
-        .proxy
-        .manual_proxy
-        .as_deref()
-        .and_then(parse_proxy_string)
-        .or_else(read_windows_system_proxy);
-
-    if let Some(ep) = active_ep {
-        if let Some(obj) = cfg_val.as_object_mut() {
-            obj.insert(
-                "proxy".to_string(),
-                serde_json::json!({
-                    "type": ep.proxy_type,
-                    "host": ep.host,
-                    "port": ep.port
-                }),
-            );
-        }
-    }
-
-    std::fs::write(&dest_cfg, serde_json::to_string_pretty(&cfg_val)?)?;
-    let _ = std::fs::remove_dir_all(&extract_dir);
-    let _ = std::fs::remove_file(&zip_path);
-    Ok(())
 }
 
 /// 从官方扩展源下载并部署微软官方简体中文语言包，并在 extensions.json 与 settings.json 中开启自动更新
@@ -1098,7 +985,6 @@ mod tests {
     #[test]
     fn deploy_options_defaults_to_true() {
         let opts = DeployOptions::default();
-        assert!(opts.deploy_proxy);
         assert!(opts.deploy_chinese);
         assert!(opts.deploy_agent_dev_kit);
     }

@@ -74,19 +74,23 @@ pub fn build_isolated_env(
 
     if cfg.proxy.inject_env {
         if let Some(ep) = proxy {
-            // 严格协议分流：
-            // Node.js 18+ 内置 undici (fetch) 严格要求 HTTP_PROXY 与 HTTPS_PROXY 必须为 http: 或 https: 协议头。
-            // 若代理为 socks5，强行注入 HTTP_PROXY 会导致 undici 抛出硬中断错误：
-            // "Invalid URL protocol: the URL must start with `http:` or `https:`. (UND_ERR_INVALID_ARG)"
-            // 进而引起 Antigravity IDE 启动时中心区/AI智能体视图报 Couldn't load this view 崩溃。
-            // 因此：仅当代理协议为标准 http/https 时才注入 HTTP_PROXY / HTTPS_PROXY；
-            // SOCKS 协议则通过 ALL_PROXY 注入（供 curl / git 等命令行工具正常使用），
-            // 并由便携根目录的 antigravity-proxy (version.dll) 在 Winsock 底层透明接管！
+            // 原生三通道零注入代理方案：
+            // 1. Node.js 18+ 内置 undici (fetch) 严格要求 HTTP_PROXY 与 HTTPS_PROXY 必须为 http: 或 https: 协议头，
+            //    否则会抛出 "Invalid URL protocol: the URL must start with `http:` or `https:`. (UND_ERR_INVALID_ARG)"。
+            //    因此：仅当代理协议为标准 http/https 时注入 HTTP_PROXY / HTTPS_PROXY；
+            //    SOCKS 协议通过 ALL_PROXY 注入，并由 launch.rs 同时传入 Chromium 原生 `--proxy-server` 参数。
+            // 2. 同时注入 NO_PROXY / no_proxy，确保 IDE 主进程与本地 `agy.exe --hub-port` 通信永不被代理误劫持。
             if let Some(http_url) = ep.valid_http_proxy_url() {
                 vars.push(("HTTP_PROXY".into(), http_url.clone()));
-                vars.push(("HTTPS_PROXY".into(), http_url));
+                vars.push(("HTTPS_PROXY".into(), http_url.clone()));
+                vars.push(("http_proxy".into(), http_url.clone()));
+                vars.push(("https_proxy".into(), http_url));
             }
-            vars.push(("ALL_PROXY".into(), ep.all_proxy_url()));
+            let all_url = ep.all_proxy_url();
+            vars.push(("ALL_PROXY".into(), all_url.clone()));
+            vars.push(("all_proxy".into(), all_url));
+            vars.push(("NO_PROXY".into(), "localhost,127.0.0.1,::1".into()));
+            vars.push(("no_proxy".into(), "localhost,127.0.0.1,::1".into()));
         }
     }
 
@@ -134,6 +138,8 @@ pub fn apply_proxy_and_tools_to_self(paths: &PortablePaths, cfg: &LauncherConfig
             }
             std::env::set_var("ALL_PROXY", ep.all_proxy_url());
             std::env::set_var("all_proxy", ep.all_proxy_url());
+            std::env::set_var("NO_PROXY", "localhost,127.0.0.1,::1");
+            std::env::set_var("no_proxy", "localhost,127.0.0.1,::1");
         } else {
             for key in [
                 "HTTP_PROXY",
@@ -314,8 +320,9 @@ mod tests {
             password: None,
         };
         let vars = super::build_isolated_env(&paths, &cfg, Some(&ep));
-        assert!(vars.iter().all(|(k, _)| k != "HTTP_PROXY" && k != "HTTPS_PROXY"));
+        assert!(vars.iter().all(|(k, _)| !k.eq_ignore_ascii_case("HTTP_PROXY") && !k.eq_ignore_ascii_case("HTTPS_PROXY")));
         assert!(vars.iter().any(|(k, v)| k == "ALL_PROXY" && v == "socks5://127.0.0.1:10808"));
+        assert!(vars.iter().any(|(k, v)| k == "NO_PROXY" && v == "localhost,127.0.0.1,::1"));
     }
 
     #[test]
@@ -334,6 +341,7 @@ mod tests {
         assert!(vars.iter().any(|(k, v)| k == "HTTP_PROXY" && v == "http://127.0.0.1:7890"));
         assert!(vars.iter().any(|(k, v)| k == "HTTPS_PROXY" && v == "http://127.0.0.1:7890"));
         assert!(vars.iter().any(|(k, v)| k == "ALL_PROXY" && v == "http://127.0.0.1:7890"));
+        assert!(vars.iter().any(|(k, v)| k == "NO_PROXY" && v == "localhost,127.0.0.1,::1"));
     }
 }
 

@@ -1,6 +1,20 @@
 <!-- AideRun - 便携版一体化启动器更新日志（简体中文） -->
 # 更新日志 (AideRun)
 
+## [1.3.14] - 2026-12-09
+
+### 彻底移除第三方 `version.dll` 代理插件，升级为原生零注入三通道免 TUN 代理引擎
+- **全面移除 `antigravity-proxy` (`version.dll`) 部署逻辑 (`assets/preboot.html`, `src/bootstrap.rs`, `src/preboot_gui.rs`)**：
+  - 鉴于新版 Antigravity IDE (`2.10.0+` / `agy.exe`) 已原生内置读取 Windows 系统代理及标准代理环境变量能力，AideRun 从首次便携部署引导页中正式下线「部署免 TUN 强制代理工具 (`antigravity-proxy`)」选项与 `deploy_antigravity_proxy` 外部压缩包下载逻辑；
+  - 彻底告别第三方 DLL 注入带来的杀软误报风险、外部仓库下载耗时与跨版本 Hook 兼容性隐患（对老用户目录中可能历史遗留的 `version.dll` / `config.json` 仍保留保护与只读兼容）。
+- **升级为「原生零注入三通道免 TUN 代理引擎」 (`src/proxy.rs`, `src/env.rs`, `src/launch.rs`)**：
+  - **通道 ①（伴生 HTTP 端口智能优先）**：新增 `prefer_http_companion_endpoint`，当探测到本地仅存在 SOCKS5 端口（如 v2rayN `10808`、Clash `7891`）时，自动探测同客户端开放的 HTTP 伴生端口（如 `10809`、`7890`），优先走原生标准 HTTP 代理，彻底杜绝 Node.js Undici 对 `socks5://` 协议报错；
+  - **通道 ②（全进程环境变量精准注入 + 回环直连防护）**：注入完整大小写 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`，并新增注入 `NO_PROXY=localhost,127.0.0.1,::1`（含小写），保障 IDE 主进程与本地 `agy.exe --hub-port` 通信零劫持延迟；
+  - **通道 ③（Electron 原生 CLI 参数直传）**：拉起 `Antigravity IDE.exe` 时自动传递官方原生 `--proxy-server=...` 与 `--proxy-bypass-list=<-loopback>` 参数，即使未开启系统代理开关也可实现单进程免 TUN 直连。
+- **体检诊断、控制台文案与说明文档全面同步 (`src/doctor.rs`, `assets/panel.html`, `README.md`, `assets/badges/version.svg`)**：
+  - `doctor` 环境自检不再将未装 `version.dll` 视为异常缺陷，改为直观汇报「原生免 TUN 三通道注入（零 DLL 注入，IDE 2.10+ 原生直连）」；
+  - 同步更新 `Cargo.toml`、`Release/update.json`、版本徽标与 `README.md`，版本号升至 `v1.3.14`。
+
 ## [1.3.13] - 2026-12-08
 
 ### 取消升级备份残留、强制归口 projects 目录并升级双项目列表切换

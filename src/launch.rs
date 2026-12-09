@@ -139,19 +139,35 @@ fn spawn_ide_profile(
     let _ = crate::bootstrap::enforce_disable_telemetry(paths);
     let _ = crate::bootstrap::ensure_projects_dir_and_defaults(paths);
 
-    // 4. 只读系统代理探测并安全同步至 config.json
-    let proxy = resolve_and_sync_proxy(&paths.proxy_config, &cfg.proxy);
+    // 4. 只读系统代理探测，并优先升级伴生 HTTP 端口以原生兼容 Electron / Node.js / agy.exe
+    let proxy = resolve_and_sync_proxy(&paths.proxy_config, &cfg.proxy)
+        .map(|ep| crate::proxy::prefer_http_companion_endpoint(&ep));
     let env_vars = build_isolated_env(paths, cfg, proxy.as_ref());
 
-    // 4. 仅在用户显式启用配置开关时创建桌面快捷方式（默认关闭，不写宿主机桌面）
+    // 5. 仅在用户显式启用配置开关时创建桌面快捷方式（默认关闭，不写宿主机桌面）
     if cfg.launch.create_desktop_shortcut {
         let _ = create_desktop_shortcut(paths);
     }
 
-    // 5. 组装 IDE 启动参数
+    // 6. 组装 IDE 启动参数（注入原生 Electron --proxy-server 参数，彻底无需第三方 version.dll）
     let mut cmd = Command::new(&paths.ide_exe);
     cmd.current_dir(&paths.root);
     apply_env_to_command(&mut cmd, &env_vars);
+
+    if cfg.proxy.inject_env {
+        if let Some(ref ep) = proxy {
+            let has_manual_proxy_flag = cfg
+                .launch
+                .extra_args
+                .iter()
+                .chain(pass_args.iter())
+                .any(|a| a.starts_with("--proxy-server"));
+            if !has_manual_proxy_flag {
+                cmd.arg(format!("--proxy-server={}", ep.electron_proxy_server_arg()));
+                cmd.arg("--proxy-bypass-list=<-loopback>");
+            }
+        }
+    }
 
     if !cfg.launch.locale.trim().is_empty() {
         cmd.arg("--locale").arg(cfg.launch.locale.trim());

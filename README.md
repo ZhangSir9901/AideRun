@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/ZhangSir9901/AideRun/stargazers"><img src="./assets/badges/github.svg" alt="GitHub Open Source" /></a>
-  <a href="https://github.com/ZhangSir9901/AideRun/releases/latest"><img src="./assets/badges/version.svg" alt="version v1.3.13" /></a>
+  <a href="https://github.com/ZhangSir9901/AideRun/releases/latest"><img src="./assets/badges/version.svg" alt="version v1.3.14" /></a>
   <a href="https://github.com/ZhangSir9901/AideRun/issues"><img src="./assets/badges/issues.svg" alt="Issues Welcome" /></a>
   <img src="./assets/badges/arch.svg" alt="arch x86_64" />
   <img src="./assets/badges/os.svg" alt="OS Win10 / 11" />
@@ -32,7 +32,7 @@
 
 </div>
 
-> 💡 **最新版下载**：前往 [GitHub Releases v1.3.13](https://github.com/ZhangSir9901/AideRun/releases/latest) 或直接下载 [Release/AideRun.exe](https://raw.githubusercontent.com/ZhangSir9901/AideRun/main/Release/AideRun.exe)（单文件静态编译成品，放入目标目录双击即可自动部署全套便携开发环境）
+> 💡 **最新版下载**：前往 [GitHub Releases v1.3.14](https://github.com/ZhangSir9901/AideRun/releases/latest) 或直接下载 [Release/AideRun.exe](https://raw.githubusercontent.com/ZhangSir9901/AideRun/main/Release/AideRun.exe)（单文件静态编译成品，放入目标目录双击即可自动部署全套便携开发环境）
 
 ---
 
@@ -53,7 +53,7 @@
       <h3>⚡ 2. 开箱即用 · 顶配武装</h3>
       <p><b>免 TUN 直连 + 原生汉化 + AI 四大套件</b></p>
       <ul>
-        <li><b>免 TUN 强制代理直连</b>：内置集成开源网络补丁，免开 TUN 虚拟网卡即可畅快登录与 AI 对话。</li>
+        <li><b>原生零注入免 TUN 代理直连</b>：依托 Antigravity IDE 2.10+ 原生代理能力，AideRun 三通道精准注入（彻底告别第三方 DLL 劫持），免开 TUN 即可畅连。</li>
         <li><b>官方内置简体中文语言包</b>：微软官方汉化扩展自动部署与云端自动更新，无外部常驻外挂。</li>
         <li><b>AI 编程四大金刚套件 (4合1)</b>：集成 Google 现代 Web 规范、Context7 最新文档、Chrome DevTools 与 Native Swarm 蜂群协同。</li>
       </ul>
@@ -118,9 +118,9 @@
 * **更换电脑 / 盘符变动零感知自愈**：
   将整个文件夹拷贝到移动硬盘或 U 盘，插到其他电脑上即使盘符从 `D:` 变成 `F:`，启动器内置的重定位自愈引擎（`relocate.rs`）会自动秒级重定向扩展清单（`extensions.json`）、最近工作区（`storage.json` / `state.vscdb`）及 `.gitconfig`，带快照备份，专属开发环境随身带走不闪退。
 
-### ⚡ 2. 开箱即用顶配武装：免 TUN 代理直连 + 原生官方汉化 + AI 四大金刚套件
-* **免 TUN 强制代理直连 (`antigravity-proxy v2.6.3`)**：
-  全新部署时可选一键集成开源网络劫持补丁（`version.dll` + `config.json`），免开翻墙软件虚拟网卡 TUN 模式，自动挂接本地 HTTP/SOCKS5 代理端口（支持自动检测与单行代理智能解析），彻底解决官方账号直连登录与 AI 对话网络卡顿痛点。
+### ⚡ 2. 开箱即用顶配武装：原生零注入免 TUN 直连 + 原生官方汉化 + AI 四大金刚套件
+* **原生零注入免 TUN 代理直连（彻底告别第三方 `version.dll`）**：
+  新版 Antigravity IDE (2.10+ / `agy.exe`) 已原生支持读取系统代理与标准环境变量。AideRun 彻底移除第三方 DLL 劫持插件（零杀软误报、零版本兼容风险），启动时通过 **HTTP 伴生端口智能升级 + `HTTP_PROXY`/`ALL_PROXY`/`NO_PROXY` 全进程变量注入 + Electron 原生 `--proxy-server`** 三通道联动，免开虚拟网卡 TUN 模式即可稳连登录与 AI 对话（同时向下兼容保护老目录中历史留存文件）。
 * **官方内置简体中文语言包 (`ms-ceintl.vscode-language-pack-zh-hans`)**：
   部署时自动拉取微软官方内置简体中文语言包注册至便携扩展库，锁定 `data/argv.json` 的 `"locale": "zh-cn"`，并在扩展清单中启用自动更新同步，首次启动即为纯净原生中文界面，无需任何外部常驻外挂或控制台黑窗口。
 * **AI 编程超级增强套件 (四大金刚 4合1)**：

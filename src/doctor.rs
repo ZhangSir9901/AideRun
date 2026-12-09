@@ -77,9 +77,12 @@ pub fn collect_doctor_report(paths: &PortablePaths, cfg: &LauncherConfig) -> Str
     let proxy_dll = paths.root.join("version.dll").is_file();
     let _ = writeln!(
         out,
-        "   - 代理内核    : version.dll ({}) / config.json ({})",
-        if proxy_dll { "已就绪" } else { "未启用" },
-        if paths.proxy_config.is_file() { "存在" } else { "缺失" }
+        "   - 代理通道    : {}",
+        if proxy_dll {
+            "原生免 TUN 三通道注入（已兼容目录内旧版 version.dll）"
+        } else {
+            "原生免 TUN 三通道注入（零 DLL 注入，IDE 2.10+ 原生直连）"
+        }
     );
     if let Some(sys) = read_windows_system_proxy() {
         let ok = check_proxy_reachable(&sys);

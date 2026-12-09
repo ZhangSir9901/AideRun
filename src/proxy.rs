@@ -145,6 +145,11 @@ impl ProxyEndpoint {
         )
     }
 
+    /// 生成 Chromium / Electron 原生 `--proxy-server=` 参数值（原生支持 http/https/socks5/socks4，剥离认证串）
+    pub fn electron_proxy_server_arg(&self) -> String {
+        format!("{}://{}:{}", self.normalized_scheme(), self.host, self.port)
+    }
+
     /// 生成用于 UI 与日志展示的脱敏代理地址（隐藏明文密码）
     pub fn masked_url(&self) -> String {
         let scheme = self.normalized_scheme();
@@ -839,6 +844,35 @@ pub fn resolve_and_sync_proxy(
     current_cfg.or(manual_ep).or_else(read_env_proxy)
 }
 
+/// 当检测到底层为本机纯 SOCKS5 端口（如 v2rayN `10808` / Clash `7891`）时，优先探测并升级为同客户端伴生 HTTP 端口，
+/// 使 Electron / Node.js Undici / `agy.exe` 全部直接走原生标准 HTTP 代理通道，彻底无需第三方 `version.dll`。
+pub fn prefer_http_companion_endpoint(ep: &ProxyEndpoint) -> ProxyEndpoint {
+    if ep.is_http_protocol() || ep.username.is_some() {
+        return ep.clone();
+    }
+    let host_lower = ep.host.trim().to_ascii_lowercase();
+    if host_lower != "127.0.0.1" && host_lower != "localhost" {
+        return ep.clone();
+    }
+    let http_port = match ep.port {
+        10808 => Some(10809), // v2rayN / Xray
+        7891 => Some(7890),   // Clash / Mihomo
+        2080 => Some(2081),   // NekoBox / Sing-box
+        1080 => Some(1081),   // Shadowsocks
+        2334 => Some(12334),  // Hiddify
+        20170 => Some(20171), // v2rayA
+        6153 => Some(6152),   // Surge
+        _ => None,
+    };
+    if let Some(hp) = http_port {
+        let cand = ProxyEndpoint::new("http", ep.host.clone(), hp);
+        if check_proxy_reachable(&cand) {
+            return cand;
+        }
+    }
+    ep.clone()
+}
+
 /// 安全改写 config.json 中的 proxy 字段（兼容 UTF-8 BOM，保留其他全部配置项并原子写回）
 pub fn update_config_json_proxy(config_path: &Path, ep: &ProxyEndpoint) -> anyhow::Result<()> {
     let raw = std::fs::read_to_string(config_path)?;
@@ -1245,6 +1279,17 @@ mod tests {
         assert_eq!(piped.port, 8888);
         assert_eq!(piped.username.as_deref(), Some("usr"));
         assert_eq!(piped.password.as_deref(), Some("pwd"));
+    }
+
+    #[test]
+    fn formats_electron_proxy_server_arg_cleanly() {
+        let http_ep = ProxyEndpoint::new("http", "127.0.0.1", 10809);
+        assert_eq!(http_ep.electron_proxy_server_arg(), "http://127.0.0.1:10809");
+
+        let auth_socks = parse_proxy_input("socks5://alice:p%40ss@127.0.0.1:10808")
+            .unwrap()
+            .endpoint;
+        assert_eq!(auth_socks.electron_proxy_server_arg(), "socks5://127.0.0.1:10808");
     }
 }
 

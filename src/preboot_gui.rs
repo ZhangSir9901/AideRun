@@ -239,10 +239,9 @@ impl PrebootSession {
                 PrebootIpcAction::Continue
             }
             "confirm_deploy" if self.stage == PrebootStage::Deploy => {
-                let deploy_proxy = payload.get("deploy_proxy").and_then(|v| v.as_bool()).unwrap_or(true);
                 let deploy_chinese = payload.get("deploy_chinese").and_then(|v| v.as_bool()).unwrap_or(true);
                 let deploy_agent_dev_kit = payload.get("deploy_agent_dev_kit").and_then(|v| v.as_bool()).unwrap_or(true);
-                self.spawn_official_deploy(deploy_proxy, deploy_chinese, deploy_agent_dev_kit);
+                self.spawn_official_deploy(deploy_chinese, deploy_agent_dev_kit);
                 PrebootIpcAction::Continue
             }
             _ => PrebootIpcAction::Continue,
@@ -439,7 +438,7 @@ impl PrebootSession {
         });
     }
 
-    fn spawn_official_deploy(&self, deploy_proxy: bool, deploy_chinese: bool, deploy_agent_dev_kit: bool) {
+    fn spawn_official_deploy(&self, deploy_chinese: bool, deploy_agent_dev_kit: bool) {
         if self
             .deploy_busy
             .compare_exchange(false, true, AtomicOrdering::SeqCst, AtomicOrdering::SeqCst)
@@ -454,7 +453,6 @@ impl PrebootSession {
         let el_proxy = self.proxy.clone();
         let busy_flag = self.deploy_busy.clone();
         let options = DeployOptions {
-            deploy_proxy,
             deploy_chinese,
             deploy_agent_dev_kit,
         };
@@ -560,17 +558,17 @@ mod tests {
     }
 
     #[test]
-    fn preboot_html_contains_proxy_and_chinese_deploy_options_and_github_link() {
-        assert!(PREBOOT_HTML_TEMPLATE.contains("chkDeployProxy"));
+    fn preboot_html_contains_chinese_and_agent_kit_deploy_options_without_dll_proxy() {
+        assert!(!PREBOOT_HTML_TEMPLATE.contains("chkDeployProxy"));
+        assert!(!PREBOOT_HTML_TEMPLATE.contains("btnProxyGithub"));
+        assert!(!PREBOOT_HTML_TEMPLATE.contains("yuaotian/antigravity-proxy"));
+        assert!(!PREBOOT_HTML_TEMPLATE.contains("deploy_proxy"));
         assert!(PREBOOT_HTML_TEMPLATE.contains("chkDeployChinese"));
         assert!(PREBOOT_HTML_TEMPLATE.contains("chkDeployAgentDevKit"));
-        assert!(PREBOOT_HTML_TEMPLATE.contains("btnProxyGithub"));
         assert!(PREBOOT_HTML_TEMPLATE.contains("btnModernWebGithub"));
-        assert!(PREBOOT_HTML_TEMPLATE.contains("yuaotian/antigravity-proxy"));
         assert!(PREBOOT_HTML_TEMPLATE.contains("GoogleChrome/modern-web-guidance"));
         assert!(PREBOOT_HTML_TEMPLATE.contains("ms-ceintl.vscode-language-pack-zh-hans"));
         assert!(PREBOOT_HTML_TEMPLATE.contains("open_external_url"));
-        assert!(PREBOOT_HTML_TEMPLATE.contains("deploy_proxy"));
         assert!(PREBOOT_HTML_TEMPLATE.contains("deploy_chinese"));
         assert!(PREBOOT_HTML_TEMPLATE.contains("deploy_agent_dev_kit"));
     }
