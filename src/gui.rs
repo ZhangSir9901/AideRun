@@ -119,6 +119,14 @@ struct CachedUpdateCheck {
     error: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+struct DiskCleanCache {
+    data_total_fmt: String,
+    daily_clean_fmt: String,
+    pack_clean_fmt: String,
+    junk_breakdown: Vec<CleanBreakdownItem>,
+}
+
 #[derive(Debug, Serialize)]
 struct DashboardState {
     aiderun_version: &'static str,
@@ -134,11 +142,13 @@ struct DashboardState {
     projects: Vec<ProjectItem>,
     recent_projects: Vec<ProjectItem>,
     instances: Vec<String>,
+    disk_scan_ready: bool,
     data_total_fmt: String,
     daily_clean_fmt: String,
     pack_clean_fmt: String,
     junk_breakdown: Vec<CleanBreakdownItem>,
     innounp_ready: bool,
+    components_ready: bool,
     components: Vec<ComponentStatusItem>,
     agent_suite_installed: bool,
 }
@@ -151,6 +161,9 @@ struct SharedApp {
     update_cache: Arc<Mutex<Option<CachedUpdateCheck>>>,
     self_update_cache: Arc<Mutex<Option<SelfUpdateCheckResult>>>,
     remote_tool_vers: Arc<Mutex<HashMap<String, String>>>,
+    disk_clean_cache: Arc<Mutex<Option<DiskCleanCache>>>,
+    components_cache: Arc<Mutex<Option<Vec<ComponentStatusItem>>>>,
+    heavy_scan_running: Arc<AtomicBool>,
     busy_clean: Arc<AtomicBool>,
     busy_upgrade: Arc<AtomicBool>,
     busy_tools: Arc<AtomicBool>,
@@ -372,6 +385,9 @@ fn build_main_runtime(
         update_cache: Arc::new(Mutex::new(None)),
         self_update_cache: Arc::new(Mutex::new(None)),
         remote_tool_vers: Arc::new(Mutex::new(HashMap::new())),
+        disk_clean_cache: Arc::new(Mutex::new(None)),
+        components_cache: Arc::new(Mutex::new(None)),
+        heavy_scan_running: Arc::new(AtomicBool::new(false)),
         busy_clean: Arc::new(AtomicBool::new(false)),
         busy_upgrade: Arc::new(AtomicBool::new(false)),
         busy_tools: Arc::new(AtomicBool::new(false)),
@@ -767,6 +783,7 @@ fn start_smart_clean_watcher(app: SharedApp, shutdown: Arc<AtomicBool>) {
                                 ),
                                 None,
                             );
+                            refresh_disk_clean_cache(&app);
                             push_state(&app);
                         }
                     }
@@ -803,24 +820,7 @@ fn dispatch_worker(app: SharedApp, action: &str, payload: Value) {
 fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
     match action {
         "init_state" => {
-            if !app.smart_boot_checked.swap(true, AtomicOrdering::SeqCst) {
-                let cfg = read_cfg(app);
-                if cfg.launch.smart_clean {
-                    if let Ok(Some(sum)) = run_smart_daily_clean_if_due(&app.paths, &cfg, false) {
-                        if sum.bytes_freed > 0 {
-                            emit_status(
-                                &app.proxy,
-                                "ok",
-                                &format!(
-                                    "程序智能清理：启动检测已自动释放 {} 日常垃圾",
-                                    format_bytes(sum.bytes_freed)
-                                ),
-                                None,
-                            );
-                        }
-                    }
-                }
-            }
+            // 首屏秒出轻量状态（< 50ms），智能清理与重型磁盘统计/组件探测全部移至后台异步预热
             push_state(app);
             if let Some((level, msg)) = app
                 .startup_notice
@@ -829,6 +829,42 @@ fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
                 .take()
             {
                 emit_status(&app.proxy, &level, &msg, None);
+            }
+
+            let is_first_boot = !app.smart_boot_checked.swap(true, AtomicOrdering::SeqCst);
+            let need_disk = app
+                .disk_clean_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none();
+            let need_comp = app
+                .components_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none();
+            if is_first_boot || need_disk || need_comp {
+                let app_bg = app.clone();
+                std::thread::spawn(move || {
+                    if is_first_boot {
+                        let cfg = read_cfg(&app_bg);
+                        if cfg.launch.smart_clean {
+                            if let Ok(Some(sum)) = run_smart_daily_clean_if_due(&app_bg.paths, &cfg, false) {
+                                if sum.bytes_freed > 0 {
+                                    emit_status(
+                                        &app_bg.proxy,
+                                        "ok",
+                                        &format!(
+                                            "程序智能清理：启动检测已自动释放 {} 日常垃圾",
+                                            format_bytes(sum.bytes_freed)
+                                        ),
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    run_heavy_refresh_sync(&app_bg, need_disk || is_first_boot, need_comp);
+                });
             }
 
             // 启动主面板后在后台静默检查一次 AideRun 本体新版本（发现新版触发底栏呼吸提醒）
@@ -998,9 +1034,20 @@ fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
                     }
                     Err(e) => emit_status(&app.proxy, "warn", &format!("已保存设置，即时清理提示: {e:#}"), None),
                 }
+                refresh_disk_clean_cache(app);
                 push_state(app);
             } else {
                 emit_status(&app.proxy, "ok", "已保存设置至 data/launcher.toml", None);
+            }
+        }
+        "refresh_clean" => {
+            if let Some(_guard) = BusyGuard::try_acquire(&app.heavy_scan_running) {
+                emit_status(&app.proxy, "busy", "正在重新统计 data/ 容量与垃圾缓存明细...", None);
+                refresh_disk_clean_cache(app);
+                push_state(app);
+                emit_status(&app.proxy, "ok", "磁盘容量与垃圾明细已刷新", None);
+            } else {
+                emit_status(&app.proxy, "busy", "后台正在扫描磁盘明细，请稍候...", None);
             }
         }
         "run_clean_mode" => {
@@ -1039,6 +1086,7 @@ fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
                                 }
                                 Err(e) => {
                                     emit_status(&app.proxy, "err", &format!("重置账号凭据失败: {e:#}"), None);
+                                    refresh_disk_clean_cache(app);
                                     push_state(app);
                                     return;
                                 }
@@ -1065,6 +1113,7 @@ fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
                             final_msg = format!("{final_msg} · 已清空历史 AI 对话库 {conv_freed} 个");
                         }
                         emit_status(&app.proxy, "ok", &final_msg, None);
+                        refresh_disk_clean_cache(app);
                         push_state(app);
                     }
                     Err(e) => emit_status(&app.proxy, "err", &format!("{e:#}"), None),
@@ -1080,6 +1129,7 @@ fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
                             sum.skipped_locked
                         );
                         emit_status(&app.proxy, "ok", &msg, None);
+                        refresh_disk_clean_cache(app);
                         push_state(app);
                     }
                     Err(e) => emit_status(&app.proxy, "err", &format!("{e:#}"), None),
@@ -1087,15 +1137,18 @@ fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
             }
         }
         "check_update" => {
-            // 同一次 AideRun.exe 运行期间仅检测一次并缓存结果
-            if let Some(cached) = app
-                .update_cache
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone()
-            {
-                emit_cached_update(&app.proxy, &cached);
-                return;
+            let force = payload.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            // 默认同一次运行期间复用检测缓存；点击「重新检测」(force=true) 时强制联网刷新
+            if !force {
+                if let Some(cached) = app
+                    .update_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+                {
+                    emit_cached_update(&app.proxy, &cached);
+                    return;
+                }
             }
             let Some(_guard) = BusyGuard::try_acquire(&app.busy_update) else {
                 return;
@@ -1219,6 +1272,9 @@ fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
                         }),
                     );
                     push_state(app);
+                    if !out.cancelled && !out.up_to_date {
+                        spawn_background_heavy_refresh(app, true, true);
+                    }
                 }
                 Err(e) => {
                     emit_status(&app.proxy, "err", &format!("升级失败: {e:#}"), Some("upg-log-box"));
@@ -1260,6 +1316,9 @@ fn handle_worker_action(app: &SharedApp, action: &str, payload: Value) {
                 }
                 emit_status(&app.proxy, "ok", "组件状态与版本对比已刷新", None);
             }
+            *app.components_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(list.clone());
             emit_event_json(&app.proxy, json!({ "kind": "components_data", "components": list }));
         }
         "deploy_agent_suite" => {
@@ -1571,26 +1630,103 @@ fn record_session_recent(app: &SharedApp, dir: &Path) {
     }
 }
 
-fn push_state(app: &SharedApp) {
+fn refresh_disk_clean_cache(app: &SharedApp) -> DiskCleanCache {
+    let cfg = read_cfg(app);
+    let (data_bytes, _) = measure_path_size(&app.paths.data_dir);
+    let (daily_clean_fmt, pack_clean_fmt, junk_breakdown) =
+        scan_clean_breakdown(&app.paths, &cfg.cleanup);
+    let snap = DiskCleanCache {
+        data_total_fmt: format_bytes(data_bytes),
+        daily_clean_fmt,
+        pack_clean_fmt,
+        junk_breakdown,
+    };
+    *app.disk_clean_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(snap.clone());
+    snap
+}
+
+fn refresh_components_cache(app: &SharedApp) -> Vec<ComponentStatusItem> {
     let cfg = read_cfg(app);
     let cached_remote = app
         .remote_tool_vers
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
+    let list = collect_component_statuses(&app.paths, &cfg, false, Some(&cached_remote));
+    *app.components_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(list.clone());
+    list
+}
+
+fn run_heavy_refresh_sync(app: &SharedApp, refresh_disk: bool, refresh_comp: bool) {
+    let _guard = BusyGuard::try_acquire(&app.heavy_scan_running);
+    std::thread::scope(|s| {
+        let h1 = if refresh_disk {
+            Some(s.spawn(|| {
+                refresh_disk_clean_cache(app);
+            }))
+        } else {
+            None
+        };
+        let h2 = if refresh_comp {
+            Some(s.spawn(|| {
+                refresh_components_cache(app);
+            }))
+        } else {
+            None
+        };
+        if let Some(h) = h1 {
+            let _ = h.join();
+        }
+        if let Some(h) = h2 {
+            let _ = h.join();
+        }
+    });
+    push_state(app);
+}
+
+fn spawn_background_heavy_refresh(app: &SharedApp, refresh_disk: bool, refresh_comp: bool) {
+    let app_bg = app.clone();
+    std::thread::spawn(move || {
+        run_heavy_refresh_sync(&app_bg, refresh_disk, refresh_comp);
+    });
+}
+
+fn push_state(app: &SharedApp) {
+    let cfg = read_cfg(app);
     let session_recent = app
         .session_recent
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let state = build_dashboard_state(&app.paths, &cfg, &cached_remote, &session_recent);
+    let disk_cache = app
+        .disk_clean_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let comp_cache = app
+        .components_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let state = build_dashboard_state(
+        &app.paths,
+        &cfg,
+        disk_cache.as_ref(),
+        comp_cache.as_deref(),
+        &session_recent,
+    );
     emit_event_json(&app.proxy, json!({ "kind": "state", "state": state }));
 }
 
 fn build_dashboard_state(
     paths: &PortablePaths,
     cfg: &LauncherConfig,
-    cached_remote: &HashMap<String, String>,
+    disk_cache: Option<&DiskCleanCache>,
+    comp_cache: Option<&[ComponentStatusItem]>,
     session_recent: &[(String, String)],
 ) -> DashboardState {
     if paths.data_dir.is_dir() || paths.ide_exe.is_file() {
@@ -1656,14 +1792,31 @@ fn build_dashboard_state(
     }
 
     let instances = list_isolated_instances(paths);
-    let (data_bytes, _) = measure_path_size(&paths.data_dir);
-    let (daily_clean_fmt, pack_clean_fmt, junk_breakdown) =
-        scan_clean_breakdown(paths, &cfg.cleanup);
+    let (disk_scan_ready, data_total_fmt, daily_clean_fmt, pack_clean_fmt, junk_breakdown) =
+        match disk_cache {
+            Some(dc) => (
+                true,
+                dc.data_total_fmt.clone(),
+                dc.daily_clean_fmt.clone(),
+                dc.pack_clean_fmt.clone(),
+                dc.junk_breakdown.clone(),
+            ),
+            None => (
+                false,
+                "统计中...".to_string(),
+                "计算中...".to_string(),
+                "计算中...".to_string(),
+                Vec::new(),
+            ),
+        };
 
     let innounp_ready = paths.portable_tools_dir.join("innounp").join("innounp.exe").is_file()
         || paths.tools_dir.join("innounp.exe").is_file();
 
-    let components = collect_component_statuses(paths, cfg, false, Some(cached_remote));
+    let (components_ready, components) = match comp_cache {
+        Some(list) => (true, list.to_vec()),
+        None => (false, Vec::new()),
+    };
 
     DashboardState {
         aiderun_version: env!("CARGO_PKG_VERSION"),
@@ -1679,11 +1832,13 @@ fn build_dashboard_state(
         projects,
         recent_projects,
         instances,
-        data_total_fmt: format_bytes(data_bytes),
+        disk_scan_ready,
+        data_total_fmt,
         daily_clean_fmt,
         pack_clean_fmt,
         junk_breakdown,
         innounp_ready,
+        components_ready,
         components,
         agent_suite_installed: crate::bootstrap::is_agent_dev_kit_installed(paths),
     }
@@ -1754,6 +1909,9 @@ fn emit_components_snapshot(app: &SharedApp, cfg: &LauncherConfig) -> Vec<Compon
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     let list = collect_component_statuses(&app.paths, cfg, false, Some(&cached_map));
+    *app.components_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(list.clone());
     emit_event_json(&app.proxy, json!({ "kind": "components_data", "components": list }));
     list
 }

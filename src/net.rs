@@ -37,16 +37,54 @@ pub fn http_get_text(url: &str, timeout_secs: u64) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
-/// 探测指定 URL 是否可访问（HEAD 请求返回 2xx/3xx）
-pub fn http_head_ok(url: &str) -> bool {
+/// HTTP HEAD 探测三态结果：严格区分“确认 404 不存在”与“网络/代理超时抖动”
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadProbeStatus {
+    Available,
+    NotFound,
+    NetworkError,
+}
+
+/// 解析 curl `-w "%{http_code}"` 返回的三位状态码为三态枚举
+pub fn classify_http_head_code(code: u16) -> HeadProbeStatus {
+    match code {
+        200..=299 => HeadProbeStatus::Available,
+        404 | 410 => HeadProbeStatus::NotFound,
+        _ => HeadProbeStatus::NetworkError,
+    }
+}
+
+/// 探测指定 URL 的真实可达状态（超时 8s/12s，跟随重定向获取最终 HTTP 状态码）
+pub fn probe_http_head_status(url: &str) -> HeadProbeStatus {
     let Ok(output) = Command::new("curl.exe")
-        .args(["-fsSIL", "--connect-timeout", "5", "--max-time", "10", url])
+        .args([
+            "-sSLI",
+            "-o",
+            "NUL",
+            "-w",
+            "%{http_code}",
+            "--connect-timeout",
+            "8",
+            "--max-time",
+            "12",
+            "-A",
+            "AideRun/1.0",
+            url,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
     else {
-        return false;
+        return HeadProbeStatus::NetworkError;
     };
-    output.status.success()
+    let code_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let code = code_str.parse::<u16>().unwrap_or(0);
+    classify_http_head_code(code)
+}
+
+/// 探测指定 URL 是否可访问（HEAD 请求返回 2xx）
+#[allow(dead_code)]
+pub fn http_head_ok(url: &str) -> bool {
+    probe_http_head_status(url) == HeadProbeStatus::Available
 }
 
 /// 下载文件到指定路径（临时文件写入成功后原子重命名；无控制台宿主时强制静默避免闪烁黑框）
@@ -316,7 +354,7 @@ pub fn flatten_single_subdir(dir: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_content_length_from_headers;
+    use super::{classify_http_head_code, parse_content_length_from_headers, HeadProbeStatus};
 
     #[test]
     fn parses_final_content_length_across_redirects() {
@@ -331,6 +369,18 @@ content-length: 242141336\r
 ";
         assert_eq!(parse_content_length_from_headers(headers), Some(242141336));
         assert_eq!(parse_content_length_from_headers("HTTP/2 200\r\n"), None);
+    }
+
+    #[test]
+    fn classifies_http_head_status_codes_accurately() {
+        assert_eq!(classify_http_head_code(200), HeadProbeStatus::Available);
+        assert_eq!(classify_http_head_code(206), HeadProbeStatus::Available);
+        assert_eq!(classify_http_head_code(404), HeadProbeStatus::NotFound);
+        assert_eq!(classify_http_head_code(410), HeadProbeStatus::NotFound);
+        assert_eq!(classify_http_head_code(0), HeadProbeStatus::NetworkError);
+        assert_eq!(classify_http_head_code(429), HeadProbeStatus::NetworkError);
+        assert_eq!(classify_http_head_code(502), HeadProbeStatus::NetworkError);
+        assert_eq!(classify_http_head_code(503), HeadProbeStatus::NetworkError);
     }
 }
 

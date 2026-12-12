@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::config::{LauncherConfig, UpgradeConfig};
 use crate::console::{prompt_confirm, CREATE_NO_WINDOW};
-use crate::net::{download_file, extract_archive_clean, http_get_text, http_head_ok};
+use crate::net::{download_file, extract_archive_clean, http_get_text, probe_http_head_status, HeadProbeStatus};
 use crate::paths::PortablePaths;
 use crate::process::find_blocking_ide_processes;
 use crate::toolbox::{ensure_innoextract, ensure_innounp};
@@ -629,19 +629,42 @@ fn parse_releases_json_sorted(raw: &str) -> Vec<ReleaseBuild> {
     list
 }
 
-/// 仅筛选存在有效 `windows-x64/Antigravity%20IDE.exe` 安装包的版本条目
-fn pick_latest_win_x64_build(raw: &str) -> Option<(ReleaseBuild, String)> {
+/// 对指定地址执行 HEAD 探测，若遇到瞬时网络/代理抖动则自动短退避重试一次
+fn probe_head_with_retry(url: &str) -> HeadProbeStatus {
+    let first = probe_http_head_status(url);
+    if first == HeadProbeStatus::NetworkError {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        return probe_http_head_status(url);
+    }
+    first
+}
+
+/// 从已按语义版本降序排列的候选列表中选出最新有效 Win-x64 构建：
+/// - 唯有收到明确 `NotFound` (404/410) 时，才跳过当前版本检查上一版；
+/// - 遇到 `NetworkError`（代理首连超时/波动）时**绝不偷偷跳过最高版去用旧版冒充最新**，直接保留官方最高版本。
+fn pick_latest_win_x64_build_with_probe<F>(raw: &str, mut probe: F) -> Option<(ReleaseBuild, String)>
+where
+    F: FnMut(&str) -> HeadProbeStatus,
+{
     let list = parse_releases_json_sorted(raw);
     for cand in &list {
         let url = build_ide_win_x64_url(&cand.version, &cand.execution_id);
-        if http_head_ok(&url) {
-            return Some((cand.clone(), url));
+        match probe(&url) {
+            HeadProbeStatus::Available | HeadProbeStatus::NetworkError => {
+                return Some((cand.clone(), url));
+            }
+            HeadProbeStatus::NotFound => continue,
         }
     }
     list.into_iter().next().map(|cand| {
         let url = build_ide_win_x64_url(&cand.version, &cand.execution_id);
         (cand, url)
     })
+}
+
+/// 仅筛选存在有效 `windows-x64/Antigravity%20IDE.exe` 安装包的版本条目
+fn pick_latest_win_x64_build(raw: &str) -> Option<(ReleaseBuild, String)> {
+    pick_latest_win_x64_build_with_probe(raw, probe_head_with_retry)
 }
 
 /// 从 `https://antigravity.google/download` HTML 中提取 Win-x64 IDE 版本及下载链接
@@ -733,12 +756,15 @@ pub fn parse_releases_page_html(html: &str) -> Option<(ReleaseBuild, String, Str
     candidates.sort_by(|a, b| compare_semver(&b.version, &a.version));
     for cand in candidates {
         let url = build_ide_win_x64_url(&cand.version, &cand.execution_id);
-        if http_head_ok(&url) {
-            return Some((
-                cand,
-                url,
-                "antigravity.google/releases 页面版本校验".to_string(),
-            ));
+        match probe_head_with_retry(&url) {
+            HeadProbeStatus::Available | HeadProbeStatus::NetworkError => {
+                return Some((
+                    cand,
+                    url,
+                    "antigravity.google/releases 页面版本校验".to_string(),
+                ));
+            }
+            HeadProbeStatus::NotFound => continue,
         }
     }
     None
@@ -841,6 +867,36 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn does_not_downgrade_to_older_version_on_network_error_only_on_404() {
+        let json = r#"[
+            {"version":"2.10.0","execution_id":"5643617398816768"},
+            {"version":"2.9.0","execution_id":"4671306730438656"}
+        ]"#;
+
+        // 1. 最高版 2.10.0 遇到网络超时/代理抖动（NetworkError），即使 2.9.0 返回 Available，也绝不倒挂降级
+        let (picked_err, _) = pick_latest_win_x64_build_with_probe(json, |url| {
+            if url.contains("2.10.0-") {
+                HeadProbeStatus::NetworkError
+            } else {
+                HeadProbeStatus::Available
+            }
+        })
+        .unwrap();
+        assert_eq!(picked_err.version, "2.10.0");
+
+        // 2. 唯有最高版明确返回 HTTP 404 (NotFound) 时，才顺延使用 2.9.0
+        let (picked_404, _) = pick_latest_win_x64_build_with_probe(json, |url| {
+            if url.contains("2.10.0-") {
+                HeadProbeStatus::NotFound
+            } else {
+                HeadProbeStatus::Available
+            }
+        })
+        .unwrap();
+        assert_eq!(picked_404.version, "2.9.0");
     }
 }
 

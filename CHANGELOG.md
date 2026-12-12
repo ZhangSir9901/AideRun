@@ -1,6 +1,21 @@
 <!-- AideRun - 便携版一体化启动器更新日志（简体中文） -->
 # 更新日志 (AideRun)
 
+## [1.3.15] - 2026-12-12
+
+### 启动自检全链路极速优化与官方 IDE 版本检测倒挂根治
+- **前置代理自检升级为「L1 极速快车道 + L2 并发竞速」，显著缩短开屏等待 (`src/proxy.rs`)**：
+  - **L1 极速快车道**：启动优先直接并发探测已配置的自定义代理、`config.json`、Windows 系统代理与环境变量（TCP `250ms` + 短超时 `curl` `2s/3s` 单地址校验）；只要常用代理通畅即刻放行秒开面板，彻底跳过 20+ 本地端口扫表与系统进程枚举；
+  - **L2 并发竞速回退**：仅当 L1 未命中时，才将活跃本地端口与「直连 / TUN 透明代理模式」放入并发竞速池同时验证，任意通道率先连通立即返回，杜绝串行干等超时的漫长黑屏等待。
+- **主面板状态「轻重彻底解耦 + 内存缓存 + 后台异步预热」 (`src/gui.rs`, `src/toolbox.rs`, `assets/panel.html`)**：
+  - **首屏毫秒级出窗渲染**：`build_dashboard_state()` 剥离全盘 `data/` 目录递归统计与本地多组件 `.exe` 版本探查，仅读取 Tab 1 必需的轻量信息并秒级推送；后续常规交互（多开窗口、新建项目、分身启动）直接复用缓存，零卡顿响应；
+  - **重型盘点与智能清理后台静默预热**：`run_smart_daily_clean_if_due()`、`measure_path_size(&paths.data_dir)` 与 `scan_clean_breakdown()` 统一移入首次 `init_state` 后的独立后台线程与 `DiskCleanCache` 内存缓存，新增 `refresh_clean` 独立动作按需重算；
+  - **便携组件并发探测**：`collect_component_statuses()` 使用 `std::thread::scope` 并发探查 `innounp` / `uv` / `7zip` / `MinGit` / `Node.js` 本地状态与版本号，并同步写入 `components_cache`；前端 Tab 2/4 同步补充后台扫描占位提示，清理/升级/安装后自动失效刷新。
+- **根治官方 IDE 版本检测倒挂（本地新版误报官方旧版）并新增手动重新检测 (`src/net.rs`, `src/upgrade.rs`, `src/gui.rs`, `assets/panel.html`)**：
+  - **实现精准三态 HTTP HEAD 探测**：新增 `HeadProbeStatus`（`Available` / `NotFound` / `NetworkError`）与 `probe_http_head_status`，连接超时放宽至 8s、总超时 12s，严格读取 curl 返回的真实 HTTP 状态码，不再将代理首连抖动或网络超时一律混淆为“版本不存在”；
+  - **杜绝降级误报**：遇到 `NetworkError` 自动退避重试 1 次；**唯有明确收到 HTTP 404/410 (`NotFound`) 时**才允许跳过当前版本检查上一历史版；若最高语义版本重试后仍遇瞬时波动则保留官方最新最高版本；
+  - **Tab 3 升级面板新增「🔄 重新检测」按钮**：`check_update` IPC 支持 `force: true` 跳过缓存强制刷新官方发布页，版本号同步更新至 `v1.3.15`。
+
 ## [1.3.14] - 2026-12-09
 
 ### 彻底移除第三方 `version.dll` 代理插件，升级为原生零注入三通道免 TUN 代理引擎

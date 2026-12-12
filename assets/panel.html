@@ -707,6 +707,7 @@
 
           <div style="display: flex; gap: 10px; flex-wrap: wrap;">
             <button class="btn btn-primary" id="btn-upgrade-online" disabled title="仅当检测到线上版本号大于本地版或选择本地安装包后激活">⬆ 一键在线无痕升级</button>
+            <button class="btn" id="btn-upgrade-recheck" title="跳过缓存立即重新联网校验官方最新版本">🔄 重新检测</button>
             <button class="btn" id="btn-upgrade-local">📁 选择本地安装包 (.exe / .zip)</button>
           </div>
         </div>
@@ -914,7 +915,7 @@
       </div>
       <div class="status-right-wrap">
         <button class="btn-self-update-pill" id="btn-self-update-pill" title="检测到 GitHub 新版本，点击立即执行无感影子热替换并自动重启"></button>
-        <div style="font-size: 12.5px; font-weight: 600; color: var(--text-muted); white-space: nowrap;" id="status-right">AideRun v1.3.14 · 右键托盘多开</div>
+        <div style="font-size: 12.5px; font-weight: 600; color: var(--text-muted); white-space: nowrap;" id="status-right">AideRun v1.3.15 · 右键托盘多开</div>
         <button class="icon-link-btn" id="btn-open-github" title="访问 GitHub 开源仓库 (ZhangSir9901/AideRun)" aria-label="访问 GitHub 开源仓库">
           <svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
             <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/>
@@ -1121,7 +1122,10 @@
   };
 
   // Tab 2 垃圾清理与二次强提醒控制
-  document.getElementById('btn-refresh-clean').onclick = () => post('init_state');
+  document.getElementById('btn-refresh-clean').onclick = () => {
+    renderBreakdown([], false);
+    post('refresh_clean');
+  };
   document.getElementById('chk-smart-clean').onchange = (e) => {
     post('toggle_setting', { smart_clean: e.target.checked });
   };
@@ -1185,6 +1189,12 @@
     post('run_upgrade', { source: selectedLocalInstaller || null });
   };
   document.getElementById('btn-upgrade-local').onclick = () => post('pick_local_installer');
+  document.getElementById('btn-upgrade-recheck').onclick = () => {
+    document.getElementById('upg-remote-ver').textContent = '检测中...';
+    document.getElementById('upg-state-lbl').textContent = '正在重新联网检测...';
+    document.getElementById('upg-state-lbl').style.color = 'var(--text-dark)';
+    post('check_update', { force: true });
+  };
 
   // Tab 4 全组件管理
   document.getElementById('btn-refresh-components').onclick = () => {
@@ -1269,11 +1279,13 @@
     el.scrollTop = el.scrollHeight;
   }
 
-  function renderBreakdown(items) {
+  function renderBreakdown(items, diskReady = true) {
     const tbody = document.getElementById('clean-breakdown-body');
     tbody.innerHTML = '';
     if (!items || items.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" class="desc-xs" style="text-align: center; padding: 18px;">✨ 当前非常干净，未发现待清理的垃圾或缓存目录</td></tr>';
+      tbody.innerHTML = diskReady
+        ? '<tr><td colspan="5" class="desc-xs" style="text-align: center; padding: 18px;">✨ 当前非常干净，未发现待清理的垃圾或缓存目录</td></tr>'
+        : '<tr><td colspan="5" class="desc-xs" style="text-align: center; padding: 18px;">⏳ 正在后台扫描 data/ 磁盘容量与缓存明细...</td></tr>';
       return;
     }
     items.forEach((it) => {
@@ -1290,11 +1302,13 @@
     });
   }
 
-  function renderComponents(list) {
+  function renderComponents(list, compReady = true) {
     const tbody = document.getElementById('comp-table-body');
     tbody.innerHTML = '';
     if (!list || list.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" class="desc-xs" style="text-align: center;">暂无纳管组件</td></tr>';
+      tbody.innerHTML = compReady
+        ? '<tr><td colspan="6" class="desc-xs" style="text-align: center;">暂无纳管组件</td></tr>'
+        : '<tr><td colspan="6" class="desc-xs" style="text-align: center;">⏳ 正在后台并发探测便携组件状态...</td></tr>';
       return;
     }
 
@@ -1449,14 +1463,14 @@
     document.getElementById('lbl-clean-lock').textContent = s.active_procs.length > 0
       ? `⚠ 当前目录有 ${s.active_procs.length} 个 IDE 相关进程运行中，清理前请先关闭 IDE 窗口`
       : '✅ 当前无 IDE 进程占用，可随时执行日常清理或打包彻底清理';
-    renderBreakdown(s.junk_breakdown);
+    renderBreakdown(s.junk_breakdown, s.disk_scan_ready !== false);
 
     const unpBadge = document.getElementById('badge-unpacker');
     unpBadge.textContent = s.innounp_ready ? 'innounp-2 已就绪' : '升级时自动获取 innounp-2';
     unpBadge.className = 'card-badge ' + (s.innounp_ready ? 'badge-ok' : 'badge-warn');
 
     if (s.components) {
-      renderComponents(s.components);
+      renderComponents(s.components, s.components_ready !== false);
     }
 
     const btnAgentSuite = document.getElementById('btn-agent-suite');
@@ -1485,7 +1499,7 @@
     } else if (evt.kind === 'switch_tab') {
       switchTab(evt.tab);
     } else if (evt.kind === 'components_data') {
-      renderComponents(evt.components);
+      renderComponents(evt.components, true);
     } else if (evt.kind === 'local_installer_picked') {
       selectedLocalInstaller = evt.path || null;
       if (selectedLocalInstaller) {

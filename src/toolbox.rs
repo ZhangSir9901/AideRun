@@ -127,27 +127,44 @@ pub fn collect_component_statuses(
         }
     }
 
-    let mut list = Vec::new();
+    let panel_specs: Vec<&BuiltinToolSpec> = BUILTIN_PORTABLE_TOOLS
+        .iter()
+        .filter(|t| t.show_in_panel)
+        .collect();
 
-    for spec in BUILTIN_PORTABLE_TOOLS.iter().filter(|t| t.show_in_panel) {
-        let dir = paths.portable_tools_dir.join(spec.name);
-        let (installed, local_ver, install_dir) = probe_builtin_installed(paths, spec.name, &dir);
-        let remote_ver = remote_versions.get(spec.name).cloned();
-        let update_state = compute_update_state(installed, local_ver.as_deref(), remote_ver.as_deref(), true);
-
-        list.push(ComponentStatusItem {
-            id: spec.name.to_string(),
-            display_name: spec.display_name.to_string(),
-            summary: spec.summary.to_string(),
-            builtin: true,
-            installed,
-            local_version: local_ver,
-            remote_version: remote_ver,
-            update_state,
-            install_dir,
-            custom_url: None,
-        });
-    }
+    // 并发探测本地便携组件是否已安装及版本号（避免串行拉起多个外部 exe 拖慢启动）
+    let mut list: Vec<ComponentStatusItem> = std::thread::scope(|s| {
+        let handles: Vec<_> = panel_specs
+            .iter()
+            .map(|&spec| {
+                let remote_ver = remote_versions.get(spec.name).cloned();
+                s.spawn(move || {
+                    let dir = paths.portable_tools_dir.join(spec.name);
+                    let (installed, local_ver, install_dir) =
+                        probe_builtin_installed(paths, spec.name, &dir);
+                    let update_state = compute_update_state(
+                        installed,
+                        local_ver.as_deref(),
+                        remote_ver.as_deref(),
+                        true,
+                    );
+                    ComponentStatusItem {
+                        id: spec.name.to_string(),
+                        display_name: spec.display_name.to_string(),
+                        summary: spec.summary.to_string(),
+                        builtin: true,
+                        installed,
+                        local_version: local_ver,
+                        remote_version: remote_ver,
+                        update_state,
+                        install_dir,
+                        custom_url: None,
+                    }
+                })
+            })
+            .collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
 
     for custom in &cfg.toolchain.custom_components {
         let key = custom.name.trim().to_ascii_lowercase();

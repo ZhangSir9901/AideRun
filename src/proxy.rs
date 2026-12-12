@@ -996,7 +996,7 @@ pub fn scan_local_proxy_ports() -> Vec<DetectedLocalPort> {
     hits.into_iter().flatten().collect()
 }
 
-/// 使用系统 curl.exe 实际验证是否可通过指定代理（或直连）访问 Google
+/// 使用系统 curl.exe 实际验证是否可通过指定代理（或直连）访问 Google（标准诊断模式：双地址 + 较长超时）
 pub fn probe_google_access(proxy: Option<&ProxyEndpoint>) -> Result<(), String> {
     if let Some(ep) = proxy {
         if !check_proxy_reachable_timeout(ep, Duration::from_millis(700)) {
@@ -1006,7 +1006,7 @@ pub fn probe_google_access(proxy: Option<&ProxyEndpoint>) -> Result<(), String> 
 
     let mut last_err = String::new();
     for url in [GOOGLE_PROBE_URL_PRIMARY, GOOGLE_PROBE_URL_FALLBACK] {
-        match run_curl_google_probe(url, proxy) {
+        match run_curl_google_probe_timeout(url, proxy, 4, 6) {
             Ok(()) => return Ok(()),
             Err(err) => last_err = err,
         }
@@ -1014,14 +1014,31 @@ pub fn probe_google_access(proxy: Option<&ProxyEndpoint>) -> Result<(), String> 
     Err(last_err)
 }
 
-fn run_curl_google_probe(url: &str, proxy: Option<&ProxyEndpoint>) -> Result<(), String> {
+/// 启动自检专用的极速 Google 连通验证（短超时单地址，最大限度缩短开屏等待）
+pub fn probe_google_access_fast(proxy: Option<&ProxyEndpoint>) -> Result<(), String> {
+    if let Some(ep) = proxy {
+        if !check_proxy_reachable_timeout(ep, Duration::from_millis(250)) {
+            return Err(format!("无法连接代理端口 {}:{}（未开启或被拒绝）", ep.host, ep.port));
+        }
+    }
+    run_curl_google_probe_timeout(GOOGLE_PROBE_URL_PRIMARY, proxy, 2, 3)
+}
+
+fn run_curl_google_probe_timeout(
+    url: &str,
+    proxy: Option<&ProxyEndpoint>,
+    connect_timeout_secs: u64,
+    max_time_secs: u64,
+) -> Result<(), String> {
+    let connect_str = connect_timeout_secs.to_string();
+    let max_str = max_time_secs.to_string();
     let mut cmd = Command::new("curl.exe");
     cmd.args([
         "-sS",
         "--connect-timeout",
-        "4",
+        &connect_str,
         "--max-time",
-        "6",
+        &max_str,
         "-o",
         "NUL",
         "-w",
@@ -1087,80 +1104,170 @@ fn run_curl_google_probe(url: &str, proxy: Option<&ProxyEndpoint>) -> Result<(),
     }
 }
 
-/// 启动时优先检测常见 Win 翻墙软件本地代理及系统配置，确认是否能正常访问 Google
-pub fn auto_detect_google_proxy(paths: &PortablePaths, cfg: &LauncherConfig) -> GoogleProbeReport {
-    let running_clients = detect_running_proxy_clients();
-    let open_local_ports = scan_local_proxy_ports();
+fn candidate_dedup_key(ep: &ProxyEndpoint) -> (String, String, u16) {
+    (
+        ep.proxy_type.to_ascii_lowercase(),
+        ep.host.to_ascii_lowercase(),
+        ep.port,
+    )
+}
 
-    let mut candidates: Vec<(ProxyEndpoint, String)> = Vec::new();
-    let mut seen: HashSet<(String, String, u16)> = HashSet::new();
+/// 并发竞速探测多个代理/直连候选，任意一条率先连通常即刻返回，显著压低最坏等待耗时
+fn race_probe_candidates(
+    tasks: Vec<(Option<ProxyEndpoint>, String)>,
+) -> Result<(Option<ProxyEndpoint>, String), Vec<(usize, Option<ProxyEndpoint>, String, String)>> {
+    let total = tasks.len();
+    if total == 0 {
+        return Err(Vec::new());
+    }
+    if total == 1 {
+        let (ep, label) = tasks.into_iter().next().unwrap();
+        return match probe_google_access_fast(ep.as_ref()) {
+            Ok(()) => Ok((ep, label)),
+            Err(err) => Err(vec![(0, ep, label, err)]),
+        };
+    }
 
-    let mut push_candidate = |ep: ProxyEndpoint, label: String| {
-        let key = (
-            ep.proxy_type.to_ascii_lowercase(),
-            ep.host.to_ascii_lowercase(),
-            ep.port,
-        );
-        if seen.insert(key) {
-            candidates.push((ep, label));
+    let (tx, rx) = std::sync::mpsc::channel();
+    for (idx, (ep, label)) in tasks.into_iter().enumerate() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let res = probe_google_access_fast(ep.as_ref());
+            let _ = tx.send((idx, ep, label, res));
+        });
+    }
+    drop(tx);
+
+    let mut failures = Vec::with_capacity(total);
+    for _ in 0..total {
+        match rx.recv() {
+            Ok((_idx, ep, label, Ok(()))) => return Ok((ep, label)),
+            Ok((idx, ep, label, Err(err))) => failures.push((idx, ep, label, err)),
+            Err(_) => break,
         }
-    };
+    }
+    failures.sort_by_key(|(idx, _, _, _)| *idx);
+    Err(failures)
+}
 
-    if let Some(manual) = cfg.proxy.manual_proxy.as_deref().and_then(parse_proxy_string) {
-        push_candidate(manual, "已保存的自定义代理".to_string());
-    }
-    if let Some(cfg_ep) = read_config_json_proxy(&paths.proxy_config) {
-        push_candidate(cfg_ep, "config.json 代理配置".to_string());
-    }
-    if let Some(sys_ep) = read_windows_system_proxy() {
-        push_candidate(sys_ep, "Windows 系统代理".to_string());
-    }
-    if let Some(env_ep) = read_env_proxy() {
-        push_candidate(env_ep, "系统环境变量代理".to_string());
-    }
-    for hit in &open_local_ports {
-        push_candidate(
-            hit.endpoint.clone(),
-            format!("本机 {} ({})", hit.software, hit.endpoint.port),
-        );
-    }
+/// 收集高优先级已知代理配置（L1 快车道：自定义、config.json、系统代理、环境变量）并去重
+fn collect_l1_proxy_candidates(
+    paths: &PortablePaths,
+    cfg: &LauncherConfig,
+    seen: &mut HashSet<(String, String, u16)>,
+) -> Vec<(ProxyEndpoint, String)> {
+    let raw_sources = [
+        (
+            cfg.proxy.manual_proxy.as_deref().and_then(parse_proxy_string),
+            "已保存的自定义代理",
+        ),
+        (
+            read_config_json_proxy(&paths.proxy_config),
+            "config.json 代理配置",
+        ),
+        (read_windows_system_proxy(), "Windows 系统代理"),
+        (read_env_proxy(), "系统环境变量代理"),
+    ];
 
+    let mut out = Vec::new();
+    for (ep_opt, label) in raw_sources {
+        if let Some(ep) = ep_opt {
+            if seen.insert(candidate_dedup_key(&ep)) {
+                out.push((ep, label.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// 启动时采用「L1 极速快车道 + L2 并发竞速」检测代理与直连，确认可正常访问 Google
+pub fn auto_detect_google_proxy(paths: &PortablePaths, cfg: &LauncherConfig) -> GoogleProbeReport {
+    let mut seen: HashSet<(String, String, u16)> = HashSet::new();
     let mut failure_notes = Vec::<String>::new();
 
-    for (ep, label) in &candidates {
-        if !check_proxy_reachable_timeout(ep, Duration::from_millis(450)) {
-            failure_notes.push(format!("{label} ({}:{}) 未监听", ep.host, ep.port));
-            continue;
-        }
-        match probe_google_access(Some(ep)) {
-            Ok(()) => {
-                return GoogleProbeReport {
-                    reachable: true,
-                    endpoint: Some(ep.clone()),
-                    source_label: label.clone(),
-                    running_clients,
-                    open_local_ports,
-                    failure_reason: String::new(),
-                };
+    // L1 极速快车道：优先仅检查已保存/系统配置代理，命中即刻放行，跳过全量扫端口与进程枚举
+    let l1_candidates = collect_l1_proxy_candidates(paths, cfg, &mut seen);
+    if !l1_candidates.is_empty() {
+        let reachable_checks: Vec<(ProxyEndpoint, String, bool)> = std::thread::scope(|s| {
+            let handles: Vec<_> = l1_candidates
+                .into_iter()
+                .map(|(ep, label)| {
+                    s.spawn(move || {
+                        let ok = check_proxy_reachable_timeout(&ep, Duration::from_millis(250));
+                        (ep, label, ok)
+                    })
+                })
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+
+        let mut l1_race = Vec::new();
+        for (ep, label, tcp_ok) in reachable_checks {
+            if tcp_ok {
+                l1_race.push((Some(ep), label));
+            } else {
+                failure_notes.push(format!("{label} ({}:{}) 未监听", ep.host, ep.port));
             }
-            Err(err) => {
-                failure_notes.push(format!("{label} ({}): {err}", ep.all_proxy_url()));
+        }
+
+        if !l1_race.is_empty() {
+            match race_probe_candidates(l1_race) {
+                Ok((ep, label)) => {
+                    return GoogleProbeReport {
+                        reachable: true,
+                        endpoint: ep,
+                        source_label: label,
+                        running_clients: Vec::new(),
+                        open_local_ports: Vec::new(),
+                        failure_reason: String::new(),
+                    };
+                }
+                Err(fails) => {
+                    for (_, ep_opt, label, err) in fails {
+                        if let Some(ep) = ep_opt {
+                            failure_notes.push(format!("{label} ({}): {err}", ep.all_proxy_url()));
+                        }
+                    }
+                }
             }
         }
     }
 
-    // 兼容 TUN 模式 / 透明网关 / 软路由：无代理直连实测 Google
-    match probe_google_access(None) {
-        Ok(()) => GoogleProbeReport {
+    // L2 并发竞速回退：仅当 L1 未命中时扫描本机活跃代理端口，连同 TUN/直连一并竞速探测
+    let running_clients = detect_running_proxy_clients();
+    let open_local_ports = scan_local_proxy_ports();
+    let had_proxy_candidate = !failure_notes.is_empty() || !open_local_ports.is_empty();
+
+    let mut l2_race: Vec<(Option<ProxyEndpoint>, String)> = Vec::new();
+    for hit in &open_local_ports {
+        if seen.insert(candidate_dedup_key(&hit.endpoint)) {
+            l2_race.push((
+                Some(hit.endpoint.clone()),
+                format!("本机 {} ({})", hit.software, hit.endpoint.port),
+            ));
+        }
+    }
+    l2_race.push((None, "直连 / TUN 透明代理模式".to_string()));
+
+    match race_probe_candidates(l2_race) {
+        Ok((ep, label)) => GoogleProbeReport {
             reachable: true,
-            endpoint: None,
-            source_label: "直连 / TUN 透明代理模式".to_string(),
+            endpoint: ep,
+            source_label: label,
             running_clients,
             open_local_ports,
             failure_reason: String::new(),
         },
-        Err(direct_err) => {
-            if failure_notes.is_empty() {
+        Err(fails) => {
+            let mut direct_err = String::from("直连检测失败");
+            for (_, ep_opt, label, err) in fails {
+                if let Some(ep) = ep_opt {
+                    failure_notes.push(format!("{label} ({}): {err}", ep.all_proxy_url()));
+                } else {
+                    direct_err = err;
+                }
+            }
+            if !had_proxy_candidate && failure_notes.is_empty() {
                 failure_notes.push(format!(
                     "未检测到开启的常见本地代理端口，且直连 Google 失败（{direct_err}）"
                 ));
@@ -1290,6 +1397,40 @@ mod tests {
             .unwrap()
             .endpoint;
         assert_eq!(auth_socks.electron_proxy_server_arg(), "socks5://127.0.0.1:10808");
+    }
+
+    #[test]
+    fn collects_and_dedups_l1_candidates_with_manual_and_config_proxy() {
+        let tmp_dir = std::env::temp_dir().join(format!("aiderun_l1_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let cfg_json = tmp_dir.join("config.json");
+        std::fs::write(
+            &cfg_json,
+            r#"{ "proxy": { "type": "http", "host": "127.0.0.1", "port": 10809 } }"#,
+        )
+        .unwrap();
+
+        let mut paths = PortablePaths::from_root(tmp_dir.clone(), tmp_dir.join("AideRun.exe"));
+        paths.proxy_config = cfg_json;
+
+        let mut cfg = LauncherConfig::default();
+        cfg.proxy.manual_proxy = Some("http://127.0.0.1:10809".to_string());
+
+        let mut seen = HashSet::new();
+        let l1 = collect_l1_proxy_candidates(&paths, &cfg, &mut seen);
+        // manual_proxy 与 config.json 相同应去重为 1 条该地址记录，并保留自定义标签
+        let matches: Vec<_> = l1
+            .iter()
+            .filter(|(ep, _)| ep.host == "127.0.0.1" && ep.port == 10809)
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].1, "已保存的自定义代理");
+
+        // 无可用端口时竞速应立即按索引失败返回
+        let empty = race_probe_candidates(Vec::new());
+        assert!(empty.is_err());
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }
 

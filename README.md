@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/ZhangSir9901/AideRun/stargazers"><img src="./assets/badges/github.svg" alt="GitHub Open Source" /></a>
-  <a href="https://github.com/ZhangSir9901/AideRun/releases/latest"><img src="./assets/badges/version.svg" alt="version v1.3.14" /></a>
+  <a href="https://github.com/ZhangSir9901/AideRun/releases/latest"><img src="./assets/badges/version.svg" alt="version v1.3.15" /></a>
   <a href="https://github.com/ZhangSir9901/AideRun/issues"><img src="./assets/badges/issues.svg" alt="Issues Welcome" /></a>
   <img src="./assets/badges/arch.svg" alt="arch x86_64" />
   <img src="./assets/badges/os.svg" alt="OS Win10 / 11" />
@@ -32,7 +32,7 @@
 
 </div>
 
-> 💡 **最新版下载**：前往 [GitHub Releases v1.3.14](https://github.com/ZhangSir9901/AideRun/releases/latest) 或直接下载 [Release/AideRun.exe](https://raw.githubusercontent.com/ZhangSir9901/AideRun/main/Release/AideRun.exe)（单文件静态编译成品，放入目标目录双击即可自动部署全套便携开发环境）
+> 💡 **最新版下载**：前往 [GitHub Releases v1.3.15](https://github.com/ZhangSir9901/AideRun/releases/latest) 或直接下载 [Release/AideRun.exe](https://raw.githubusercontent.com/ZhangSir9901/AideRun/main/Release/AideRun.exe)（单文件静态编译成品，放入目标目录双击即可自动部署全套便携开发环境）
 
 ---
 
@@ -153,11 +153,11 @@
 
 ### 🚀 5. 工业级美学 UI、多开分身与自身影子热替换
 * **水晶磨砂高透拟态控制台 (1120 × 700)**：
-  基于 Rust + tao + wry 原生渲染无边框高透界面，搭载 50ms 驱动 HSL 360° 呼吸流光引擎，统一控制面板与启动前置引导窗口的工业美学风格。
+  基于 Rust + tao + wry 原生渲染无边框高透界面，搭载 50ms 驱动 HSL 360° 呼吸流光引擎；内置 **L1 代理快车道 + L2 并发竞速自检**与**首屏轻重状态异步解耦缓存**，毫秒级闪开主控台。
 * **双项目列表切换胶囊、新建归口与独立分身**：
   一键系统托盘常驻；Tab 1 搭载「🕒 最近打开 / 📁 projects 目录」双分区切换胶囊（默认展示最近打开列表，自动 UTF-8 解码中文路径并同步会话记录），支持「➕ 新建项目」强制创建于 `projects/` 下或通过 `--instance <名称>` 秒建完全隔离的数据分身，内置便携 CMD / PowerShell 终端直启。
 * **IDE 零备份残留原子升级 & 启动器 60s 心跳自升级**：
-  官方 IDE 内核升级时在 `data/cache/temp/` 执行瞬时事务防损替换，升级成功后零备份残留（自动清理老版本 `_upgrade_backup`）；启动器本体每 60 秒后台静默心跳比对 GitHub 新版，无需手动检查即可通过 PE 校验与 `--wait-pid` 进程接力实现无感热替换自升级。
+  官方 IDE 内核升级时在 `data/cache/temp/` 执行瞬时事务防损替换，升级成功后零备份残留（自动清理老版本 `_upgrade_backup`），三态 HTTP HEAD 探测彻底杜绝版本倒挂误报；启动器本体每 60 秒后台静默心跳比对 GitHub 新版，无需手动检查即可通过 PE 校验与 `--wait-pid` 进程接力实现无感热替换自升级。
 
 ---
 
